@@ -1,0 +1,29 @@
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string; // base64 without data: prefix
+  previewUrl?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  attachments?: Attachment[];
+  createdAt: number;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  model: string;
+  messages: ChatMessage[];
+  updatedAt: number;
+}
+
+export const GEMINI_MODELS = [
+  { id: "gemini-2.5-flash", label: "TRA Flash (2.5)" },
+  { id: "gemini-2.5-pro", label: "TRA Pro (2.5)" },
+  { id: "gemini-2.0-flash", label: "TRA Fast (2.0)" },
+] as const;
