@@ -67,6 +67,8 @@ export function ChatApp() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [onboardingName, setOnboardingName] = useState("");
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [hydrated, setHydrated] = useState(false);
@@ -85,7 +87,10 @@ export function ChatApp() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           setSessions(parsed);
           setActiveId(parsed[0].id);
-          setHydrated(true);
+          if (!localStorage.getItem("dopie_profile")) {
+      setNeedsOnboarding(true);
+    }
+    setHydrated(true);
           return;
         }
       }
