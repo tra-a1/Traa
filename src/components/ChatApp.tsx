@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Camera,
   Check,
@@ -10,6 +11,7 @@ import {
   Menu,
   Mic,
   Paperclip,
+  Plug,
   Plus,
   RotateCcw,
   Send,
@@ -648,6 +650,16 @@ export function ChatApp() {
               </span>
               Files
             </button>
+            <Link
+              href="/mcp"
+              onClick={() => setAttachMenuOpen(false)}
+              className="flex w-full items-center gap-3.5 rounded-2xl p-1.5 text-[17px] font-medium text-black hover:bg-neutral-200"
+            >
+              <span className="grid h-12 w-12 place-items-center rounded-full bg-neutral-200">
+                <Plug className="h-6 w-6" />
+              </span>
+              Connect MCP
+            </Link>
           </div>
         )}
 
