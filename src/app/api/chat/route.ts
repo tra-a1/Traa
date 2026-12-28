@@ -30,8 +30,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const messages: IncomingMessage[] = Array.isArray(body?.messages) ? body.messages : [];
-    const requestedModel = typeof body?.model === "string" ? body.model : "gemini-2.5-flash";
-    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-2.5-flash";
+    const requestedModel = typeof body?.model === "string" ? body.model : "gemini-3.5-flash-lite";
+    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.5-flash-lite";
 
     if (messages.length === 0) {
       return new Response(JSON.stringify({ error: "No messages provided." }), {
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
       return new Response(
         JSON.stringify({
           error:
-            "No Gemini API keys configured. Please set GEMINI_API_KEY_1..5 in environment variables.",
+            "AI service is not configured. Please set API keys in server environment variables.",
         }),
         { status: 500, headers: { "Content-Type": "application/json" } }
       );
@@ -83,55 +83,84 @@ export async function POST(req: NextRequest) {
 
     let lastError: unknown = null;
 
+    const fallbackModels = Array.from(
+      new Set([
+        model,
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.5-flash",
+      ])
+    );
+
     for (let i = 0; i < apiKeys.length; i++) {
       const key = apiKeys[i];
-      try {
-        const ai = createGeminiClient(key);
-        const responseStream = await ai.models.generateContentStream({
-          model,
-          contents,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-          },
-        });
+      const ai = createGeminiClient(key);
+      let shouldTryNextKey = false;
 
-        const encoder = new TextEncoder();
-        const stream = new ReadableStream({
-          async start(controller) {
-            try {
-              for await (const chunk of responseStream) {
-                const text = chunk.text;
-                if (text) {
-                  controller.enqueue(encoder.encode(text));
+      for (const candidateModel of fallbackModels) {
+        try {
+          const responseStream = await ai.models.generateContentStream({
+            model: candidateModel,
+            contents,
+            config: {
+              systemInstruction: SYSTEM_INSTRUCTION,
+            },
+          });
+
+          const encoder = new TextEncoder();
+          const stream = new ReadableStream({
+            async start(controller) {
+              try {
+                for await (const chunk of responseStream) {
+                  const rawText = chunk.text;
+                  if (rawText) {
+                    const cleanText = rawText.replace(/[\u0E00-\u0E7F]+/g, "");
+                    if (cleanText) {
+                      controller.enqueue(encoder.encode(cleanText));
+                    }
+                  }
                 }
+                controller.close();
+              } catch (streamErr) {
+                controller.error(streamErr);
               }
-              controller.close();
-            } catch (streamErr) {
-              controller.error(streamErr);
-            }
-          },
-        });
+            },
+          });
 
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Cache-Control": "no-cache, no-transform",
-          },
-        });
-      } catch (err) {
-        lastError = err;
-        if (isRotatableError(err) && i < apiKeys.length - 1) {
-          continue;
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+            },
+          });
+        } catch (err) {
+          lastError = err;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const isModelNotFound =
+            errMsg.includes("404") ||
+            errMsg.includes("NOT_FOUND") ||
+            errMsg.includes("no longer available");
+          if (isModelNotFound) {
+            continue;
+          }
+          if (isRotatableError(err)) {
+            shouldTryNextKey = true;
+            break;
+          }
+          shouldTryNextKey = true;
+          break;
         }
-        if (i < apiKeys.length - 1) {
-          continue;
-        }
+      }
+
+      if (shouldTryNextKey && i < apiKeys.length - 1) {
+        continue;
       }
     }
 
     const message =
-      lastError instanceof Error ? lastError.message : "All Gemini API keys failed.";
+      lastError instanceof Error ? lastError.message : "All AI service keys failed.";
     return new Response(JSON.stringify({ error: message }), {
       status: 502,
       headers: { "Content-Type": "application/json" },

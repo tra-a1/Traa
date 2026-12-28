@@ -73,7 +73,7 @@ function CodeBlock({
 
 export function MarkdownRenderer({ content }: MarkdownRendererProps) {
   return (
-    <div className="prose prose-neutral max-w-none text-[15px] leading-7 text-neutral-900">
+    <div className="khmer-prose prose prose-neutral max-w-none text-[15px] leading-7 text-neutral-900">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}
