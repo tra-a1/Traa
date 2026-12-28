@@ -668,18 +668,22 @@ export function ChatApp() {
           </div>
         )}
 
-        {/* ChatGPT-style Mobile Composer */}
-        <div className="rounded-[24px] border border-neutral-200 bg-white px-3 py-2.5 shadow-sm">
-          {/* Attachment Previews Inside Composer */}
+        {/* Dynamic DOPIE Mobile Composer */}
+        <div
+          className={`border border-neutral-200 bg-white shadow-sm transition-all ${
+            attachments.length > 0 ? "rounded-[24px] px-3 py-2.5" : "rounded-[28px] px-2 py-1.5"
+          }`}
+        >
+          {/* Attachment Previews Inside Composer (75x75, 14px radius, horizontal scroll) */}
           {attachments.length > 0 && (
-            <div className="mb-2.5 flex flex-wrap gap-2">
+            <div className="mb-2.5 flex gap-2 overflow-x-auto pb-1">
               {attachments.map((att) =>
                 att.mimeType.startsWith("image/") && att.previewUrl ? (
-                  <div key={att.id} className="relative h-16 w-16 shrink-0">
+                  <div key={att.id} className="relative h-[75px] w-[75px] shrink-0">
                     <img
                       src={att.previewUrl}
-                      alt={att.name}
-                      className="h-16 w-16 rounded-xl border border-neutral-200 object-cover"
+                      alt="Attachment"
+                      className="h-[75px] w-[75px] rounded-[14px] border border-neutral-200 object-cover"
                     />
                     <button
                       type="button"
@@ -687,7 +691,7 @@ export function ChatApp() {
                         setAttachments((prev) => prev.filter((a) => a.id !== att.id))
                       }
                       className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-black text-white shadow-xs"
-                      aria-label={`Remove ${att.name}`}
+                      aria-label="Remove attachment"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -695,19 +699,16 @@ export function ChatApp() {
                 ) : (
                   <div
                     key={att.id}
-                    className="relative flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 p-1 text-center"
+                    className="relative flex h-[75px] w-[75px] shrink-0 items-center justify-center rounded-[14px] border border-neutral-200 bg-neutral-50"
                   >
-                    <FileText className="h-5 w-5 text-neutral-600" />
-                    <span className="mt-1 w-full truncate text-[10px] text-neutral-600">
-                      {att.name}
-                    </span>
+                    <FileText className="h-6 w-6 text-neutral-600" />
                     <button
                       type="button"
                       onClick={() =>
                         setAttachments((prev) => prev.filter((a) => a.id !== att.id))
                       }
                       className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-black text-white shadow-xs"
-                      aria-label={`Remove ${att.name}`}
+                      aria-label="Remove attachment"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -717,38 +718,90 @@ export function ChatApp() {
             </div>
           )}
 
-          {/* Multiline Auto-Expanding Text Input */}
-          <textarea
-            rows={1}
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 144)}px`;
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask anything"
-            aria-label="Message"
-            className="khmer-prose max-h-36 w-full resize-none border-0 bg-transparent px-1 py-1 text-[15px] leading-relaxed text-black placeholder-neutral-400 outline-none"
-          />
-
-          {/* Bottom Controls: + on left, Mic / Send / Stop on right */}
-          <div className="mt-1.5 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setAttachMenuOpen((prev) => !prev)}
-              className="grid h-9 w-9 place-items-center rounded-full text-black transition hover:bg-neutral-100"
-              aria-label="Add attachment"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-
+          {attachments.length > 0 ? (
+            <>
+              <textarea
+                rows={1}
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 144)}px`;
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask anything"
+                aria-label="Message"
+                className="khmer-prose max-h-36 w-full resize-none border-0 bg-transparent px-1 py-1 text-[15px] leading-relaxed text-black placeholder-neutral-400 outline-none"
+              />
+              <div className="mt-1.5 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setAttachMenuOpen((prev) => !prev)}
+                  className="grid h-9 w-9 place-items-center rounded-full text-black transition hover:bg-neutral-100"
+                  aria-label="Add attachment"
+                >
+                  <Plus className="h-5 w-5" />
+                </button>
+                <div className="flex items-center gap-1.5">
+                  {isStreaming ? (
+                    <button
+                      type="button"
+                      onClick={handleStop}
+                      className="grid h-9 w-9 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
+                      aria-label="Stop generating"
+                    >
+                      <Square className="h-4 w-4 fill-current" />
+                    </button>
+                  ) : hasContent ? (
+                    <button
+                      type="button"
+                      onClick={handleSend}
+                      className="grid h-9 w-9 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
+                      aria-label="Send message"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleSend}
+                      className="grid h-9 w-9 place-items-center rounded-full text-black transition hover:bg-neutral-100"
+                      aria-label="Voice input"
+                    >
+                      <Mic className="h-5 w-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAttachMenuOpen((prev) => !prev)}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-black transition hover:bg-neutral-100"
+                aria-label="Add attachment"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+              <textarea
+                rows={1}
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 144)}px`;
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask anything"
+                aria-label="Message"
+                className="khmer-prose max-h-36 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-[15px] leading-snug text-black placeholder-neutral-400 outline-none"
+              />
               {isStreaming ? (
                 <button
                   type="button"
                   onClick={handleStop}
-                  className="grid h-9 w-9 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
                   aria-label="Stop generating"
                 >
                   <Square className="h-4 w-4 fill-current" />
@@ -757,7 +810,7 @@ export function ChatApp() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  className="grid h-9 w-9 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black text-white transition hover:bg-neutral-800"
                   aria-label="Send message"
                 >
                   <Send className="h-4 w-4" />
@@ -766,14 +819,14 @@ export function ChatApp() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  className="grid h-9 w-9 place-items-center rounded-full text-black transition hover:bg-neutral-100"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-black transition hover:bg-neutral-100"
                   aria-label="Voice input"
                 >
                   <Mic className="h-5 w-5" />
                 </button>
               )}
             </div>
-          </div>
+          )}
         </div>
 
         {/* Hidden File Inputs */}
