@@ -12,13 +12,16 @@ import {
   Mic,
   Paperclip,
   Plug,
+  Search,
+  Settings,
+  SquarePen,
   Plus,
   RotateCcw,
   Send,
   Square,
   Trash2,
   X,
-} from "lucide-react";
+} from "lucide-react"; 
 import { TraLogo } from "@/components/TraLogo";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { Attachment, ChatMessage, ChatSession, GEMINI_MODELS } from "@/types/chat";
@@ -356,75 +359,76 @@ export function ChatApp() {
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-xs"
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] transition-opacity"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Slide-out Sidebar */}
+      {/* Claude-style Minimalist Slide-out Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-neutral-200 bg-neutral-50 transition-transform duration-200 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-[85vw] max-w-[320px] flex-col justify-between border-r border-neutral-200 bg-white transition-transform duration-200 ease-out ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-4">
-          <div className="flex items-center gap-2.5">
+        {/* Top Section: DOPIE Logo & Brand */}
+        <div className="flex items-center justify-between px-5 py-5">
+          <div className="flex items-center gap-3">
             <TraLogo size={32} />
-            <span className="text-base font-bold tracking-tight text-black">Dopie</span>
+            <span className="text-lg font-bold tracking-tight text-black">DOPIE</span>
           </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-full p-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-black"
+            className="rounded-full p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-black"
             aria-label="Close sidebar"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="p-3">
-          <button
-            type="button"
-            onClick={handleNewChat}
-            className="flex w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-200"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Chat</span>
-          </button>
-        </div>
+        {/* Generous Whitespace (Recents removed; history preserved in storage) */}
+        <div className="flex-1" />
 
-        <div className="flex-1 overflow-y-auto px-2 pb-4">
-          <p className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-            History
-          </p>
-          <div className="space-y-1">
-            {sessions.map((session) => {
-              const isActive = session.id === activeSession?.id;
-              return (
-                <div
-                  key={session.id}
-                  onClick={() => {
-                    setActiveId(session.id);
-                    setSidebarOpen(false);
-                  }}
-                  className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm transition ${
-                    isActive
-                      ? "bg-neutral-100 font-medium text-black"
-                      : "text-neutral-600 hover:bg-neutral-200/70 hover:text-black"
-                  }`}
-                >
-                  <span className="truncate">{session.title}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteSession(session.id, e)}
-                    className="ml-2 rounded p-1 text-neutral-500 opacity-100 hover:text-black md:opacity-0 md:group-hover:opacity-100"
-                    aria-label="Delete chat"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })}
+        {/* Fixed Bottom Navigation Area */}
+        <div className="border-t border-neutral-100 px-4 py-4">
+          <div className="flex items-center gap-2">
+            <Link
+              href="/settings"
+              onClick={() => setSidebarOpen(false)}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-neutral-100 text-black transition hover:bg-neutral-200"
+              aria-label="Settings"
+            >
+              <Settings className="h-5 w-5" />
+            </Link>
+
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <input
+                type="text"
+                placeholder="Search"
+                aria-label="Search chats"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const q = e.currentTarget.value.trim().toLowerCase();
+                    const found = sessions.find((s) => s.title.toLowerCase().includes(q));
+                    if (found) {
+                      setActiveId(found.id);
+                      setSidebarOpen(false);
+                    }
+                  }
+                }}
+                className="h-11 w-full rounded-full bg-neutral-100 pl-9 pr-3 text-sm text-black placeholder-neutral-500 outline-none focus:ring-1 focus:ring-black"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNewChat}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-neutral-100 text-black transition hover:bg-neutral-200"
+              aria-label="New Chat"
+            >
+              <SquarePen className="h-5 w-5" />
+            </button>
           </div>
         </div>
       </aside>
