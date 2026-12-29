@@ -506,7 +506,7 @@ export function ChatApp() {
                         <div
                           className={`mb-2 ${
                             msg.attachments.filter((a) => a.mimeType.startsWith("image/")).length > 1
-                              ? "grid max-w-[240px] grid-cols-2 gap-1.5"
+                              ? "grid max-w-[340px] grid-cols-2 gap-1.5"
                               : "flex flex-wrap gap-2"
                           }`}
                         >
@@ -527,7 +527,7 @@ export function ChatApp() {
                                   className={
                                     msg.attachments!.filter((a) => a.mimeType.startsWith("image/")).length > 1
                                       ? "h-24 w-full rounded-[12px] object-cover"
-                                      : "h-auto max-h-[200px] w-auto max-w-[240px] rounded-[12px] object-contain"
+                                      : "h-auto max-h-[200px] w-auto max-w-[340px] rounded-[12px] object-contain"
                                   }
                                 />
                               </button>
