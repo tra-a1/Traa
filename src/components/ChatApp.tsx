@@ -88,8 +88,14 @@ export function ChatApp() {
       if (raw) {
         const parsed = JSON.parse(raw) as ChatSession[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setSessions(parsed);
-          setActiveId(parsed[0].id);
+          if (parsed[0].messages.length === 0) {
+            setSessions(parsed);
+            setActiveId(parsed[0].id);
+          } else {
+            const fresh = createNewSession();
+            setSessions([fresh, ...parsed]);
+            setActiveId(fresh.id);
+          }
           if (!localStorage.getItem("dopie_profile")) {
       setNeedsOnboarding(true);
     }
@@ -292,6 +298,19 @@ export function ChatApp() {
   const handleSend = async () => {
     if (!activeSession || isStreaming) return;
     const trimmed = input.trim();
+    if (/(ចាំថា|remember that|my name is|ខ្ញុំឈ្មោះ)/i.test(trimmed)) {
+      try {
+        const prev = JSON.parse(localStorage.getItem("dopie_memory") || "[]");
+        const next = [...(Array.isArray(prev) ? prev : []), trimmed].slice(-20);
+        localStorage.setItem("dopie_memory", JSON.stringify(next));
+        const p = JSON.parse(localStorage.getItem("dopie_profile") || "{}");
+        fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profileName: p?.name || "Guest", fact: trimmed }),
+        }).catch(() => {});
+      } catch {}
+    }
     if (!trimmed && attachments.length === 0) return;
 
     const userMsg: ChatMessage = {

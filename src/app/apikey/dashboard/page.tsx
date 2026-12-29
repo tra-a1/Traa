@@ -105,6 +105,7 @@ export default function DashboardPage() {
             <span className="text-base font-bold">TRA API Studio</span>
           </div>
           <nav className="flex flex-wrap items-center gap-4 text-sm font-medium text-neutral-600">
+            <Link href="/" className="rounded-lg bg-black px-2.5 py-1 text-xs font-medium text-white hover:bg-neutral-800">Back to DOPIE</Link>
             <Link href="/apikey/dashboard" className="text-[#D97757]">Dashboard</Link>
             <Link href="/apikey/playground" className="hover:text-black">Playground</Link>
             <Link href="/apikey/docs" className="hover:text-black">Docs</Link>
