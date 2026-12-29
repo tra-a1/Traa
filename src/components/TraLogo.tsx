@@ -10,7 +10,7 @@ export function TraLogo({ size = 36, className = "" }: TraLogoProps) {
     <div
       className={`inline-flex items-center justify-center rounded-xl bg-white border border-neutral-200 shadow-xs shrink-0 ${className}`}
       style={{ width: size, height: size }}
-      aria-label="TRA AI Logo"
+      aria-label="Dopie Logo"
     >
       <svg
         width={Math.round(size * 0.62)}

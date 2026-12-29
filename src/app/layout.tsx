@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TRA AI",
-  description: "TRA AI — Minimal, modern AI assistant for Khmer and English.",
+  title: "Dopie",
+  description: "Dopie — Minimal, modern AI assistant for Khmer and English.",
   icons: {
     icon: "/icon.svg",
   },
