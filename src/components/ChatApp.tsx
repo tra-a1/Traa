@@ -297,6 +297,12 @@ export function ChatApp() {
         const prev = JSON.parse(localStorage.getItem("dopie_memory") || "[]");
         const next = [...(Array.isArray(prev) ? prev : []), trimmed].slice(-20);
         localStorage.setItem("dopie_memory", JSON.stringify(next));
+        const p = JSON.parse(localStorage.getItem("dopie_profile") || "{}");
+        fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profileName: p?.name || "Guest", fact: trimmed }),
+        }).catch(() => {});
       } catch {}
     }
     if (!trimmed && attachments.length === 0) return;
