@@ -25,5 +25,5 @@ export interface ChatSession {
 export const GEMINI_MODELS = [
   { id: "gemini-3.5-flash-lite", label: "TRA Flash (3.5)" },
   { id: "gemini-2.5-pro", label: "TRA Pro (2.5)" },
-  { id: "gemini-2.0-flash", label: "TRA Fast (2.0)" },
+  { id: "gemini-3.5-flash-lite", label: "TRA Fast (2.0)" },
 ] as const;

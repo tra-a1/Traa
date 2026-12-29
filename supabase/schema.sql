@@ -1,6 +1,5 @@
--- DOPIE & TRA API Studio Supabase Schema with RLS enabled
+-- DOPIE & TRA API Studio Supabase Schema (Safe Idempotent Migration + RLS)
 -- Server routes use SUPABASE_SERVICE_ROLE_KEY (bypasses RLS safely on server).
--- Anon/browser access is blocked by default when RLS is enabled with no public policies.
 
 CREATE TABLE IF NOT EXISTS tra_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -10,6 +9,7 @@ CREATE TABLE IF NOT EXISTS tra_users (
   role TEXT NOT NULL DEFAULT 'user',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE tra_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
 
 CREATE TABLE IF NOT EXISTS tra_api_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS tra_api_keys (
   last_used_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS rate_limit INTEGER NOT NULL DEFAULT 60;
+ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS tra_api_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS tra_mcp_servers (
   last_connected_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE tra_mcp_servers ADD COLUMN IF NOT EXISTS disabled_tools JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS dopie_memories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -55,8 +59,24 @@ CREATE TABLE IF NOT EXISTS dopie_memories (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT 'New Chat',
+  model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite',
+  messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS khmer_words (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  word TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 ALTER TABLE tra_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_api_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_mcp_servers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dopie_memories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE khmer_words ENABLE ROW LEVEL SECURITY;
