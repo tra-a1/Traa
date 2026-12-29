@@ -1,7 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { getSessionUser } from "@/lib/security";
+
+function isSafeExternalUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    const host = u.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function discoverMcpTools(url: string, authType: string, authToken?: string | null) {
+  if (!isSafeExternalUrl(url)) {
+    throw new Error("Blocked unsafe or internal URL");
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (authToken && authType === "bearer") {
     headers["Authorization"] = `Bearer ${authToken}`;
@@ -11,7 +37,6 @@ async function discoverMcpTools(url: string, authType: string, authToken?: strin
     headers["Authorization"] = `Bearer ${authToken}`;
   }
 
-  // 1. MCP initialize
   const initRes = await fetch(url, {
     method: "POST",
     headers,
@@ -22,17 +47,14 @@ async function discoverMcpTools(url: string, authType: string, authToken?: strin
       params: {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "TRA AI", version: "1.0.0" },
+        clientInfo: { name: "DOPIE", version: "1.0.0" },
       },
     }),
     signal: AbortSignal.timeout(8000),
   });
 
-  if (!initRes.ok) {
-    throw new Error(`MCP initialize failed (${initRes.status})`);
-  }
+  if (!initRes.ok) throw new Error(`MCP initialize failed (${initRes.status})`);
 
-  // 2. MCP tools/list
   const listRes = await fetch(url, {
     method: "POST",
     headers,
@@ -40,15 +62,16 @@ async function discoverMcpTools(url: string, authType: string, authToken?: strin
     signal: AbortSignal.timeout(8000),
   });
 
-  if (!listRes.ok) {
-    throw new Error(`MCP tools/list failed (${listRes.status})`);
-  }
+  if (!listRes.ok) throw new Error(`MCP tools/list failed (${listRes.status})`);
 
   const listData = await listRes.json();
   return Array.isArray(listData?.result?.tools) ? listData.result.tools : [];
 }
 
 export async function GET() {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from("tra_mcp_servers")
@@ -60,10 +83,13 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   try {
     const { name, url, transport = "streamable_http", auth_type = "none", auth_token = "" } = await req.json();
-    if (!name || !url) {
-      return NextResponse.json({ error: "Server name and URL are required." }, { status: 400 });
+    if (!name || !url || !isSafeExternalUrl(url.trim())) {
+      return NextResponse.json({ error: "Valid external Server name and URL are required." }, { status: 400 });
     }
 
     let tools: unknown[] = [];
@@ -101,6 +127,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const { id, action, disabled_tools } = await req.json();
   if (!id) return NextResponse.json({ error: "Missing server id" }, { status: 400 });
 
@@ -136,6 +165,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 });

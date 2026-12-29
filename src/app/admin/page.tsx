@@ -14,7 +14,7 @@ interface SessionRow {
   updated_at: number;
 }
 
-const ADMIN_PASS = "Sopheaktra170129";
+const ADMIN_PASS = "";
 
 export default function AdminDashboard() {
   const [unlocked, setUnlocked] = useState(false);
