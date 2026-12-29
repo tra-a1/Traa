@@ -21,12 +21,29 @@ interface IncomingMessage {
 }
 
 const ALLOWED_MODELS = new Set([
-  "gemini-2.5-flash",
+  "gemini-3.5-flash-lite",
   "gemini-2.5-pro",
-  "gemini-2.0-flash",
+  "gemini-3.5-flash-lite",
 ]);
 
+const chatRateMap = new Map<string, { count: number; resetAt: number }>();
+
 export async function POST(req: NextRequest) {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const now = Date.now();
+  const entry = chatRateMap.get(ip);
+  if (entry && now < entry.resetAt) {
+    if (entry.count >= 20) {
+      return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in a minute." }), { status: 429 });
+    }
+    entry.count++;
+  } else {
+    chatRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+  }
+  const contentLength = Number(req.headers.get("content-length") || 0);
+  if (contentLength > 2 * 1024 * 1024) {
+    return new Response(JSON.stringify({ error: "Payload too large (max 2MB)." }), { status: 413 });
+  }
   try {
     const body = await req.json();
     const messages: IncomingMessage[] = Array.isArray(body?.messages) ? body.messages : [];
@@ -87,9 +104,9 @@ export async function POST(req: NextRequest) {
       new Set([
         model,
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
       ])
     );
 

@@ -1,43 +1,81 @@
 import { NextRequest, NextResponse } from "next/server";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { getSupabase } from "@/lib/supabase";
 import { getSessionUser } from "@/lib/security";
 
-function isSafeExternalUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-    const host = u.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
+function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split(".").map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
     return false;
   }
+  if (net.isIPv6(ip)) {
+    const norm = ip.toLowerCase();
+    if (norm === "::1" || norm === "::") return true;
+    if (norm.startsWith("fc") || norm.startsWith("fd")) return true;
+    if (norm.startsWith("fe80:")) return true;
+    if (norm.startsWith("::ffff:")) {
+      return isPrivateIp(norm.slice(7));
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeUrl(rawUrl: string): Promise<URL> {
+  const u = new URL(rawUrl);
+  if (u.protocol !== "https:" && u.protocol !== "http:") {
+    throw new Error("Only http/https URLs are allowed");
+  }
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+    throw new Error("Blocked local hostname");
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error("Blocked private IP address");
+    return u;
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records.length) throw new Error("DNS resolution failed");
+  for (const r of records) {
+    if (isPrivateIp(r.address)) {
+      throw new Error("Blocked private IP from DNS");
+    }
+  }
+  return u;
+}
+
+async function safeFetch(url: string, init: RequestInit, maxRedirects = 3): Promise<Response> {
+  let currentUrl = url;
+  for (let i = 0; i <= maxRedirects; i++) {
+    await assertSafeUrl(currentUrl);
+    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) throw new Error("Redirect without Location header");
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Too many redirects");
 }
 
 async function discoverMcpTools(url: string, authType: string, authToken?: string | null) {
-  if (!isSafeExternalUrl(url)) {
-    throw new Error("Blocked unsafe or internal URL");
-  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (authToken && authType === "bearer") {
+  if (authToken && (authType === "bearer" || authType === "oauth")) {
     headers["Authorization"] = `Bearer ${authToken}`;
   } else if (authToken && authType === "api_key") {
     headers["x-api-key"] = authToken;
-  } else if (authToken && authType === "oauth") {
-    headers["Authorization"] = `Bearer ${authToken}`;
   }
 
-  const initRes = await fetch(url, {
+  const initRes = await safeFetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -55,7 +93,7 @@ async function discoverMcpTools(url: string, authType: string, authToken?: strin
 
   if (!initRes.ok) throw new Error(`MCP initialize failed (${initRes.status})`);
 
-  const listRes = await fetch(url, {
+  const listRes = await safeFetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
@@ -68,9 +106,16 @@ async function discoverMcpTools(url: string, authType: string, authToken?: strin
   return Array.isArray(listData?.result?.tools) ? listData.result.tools : [];
 }
 
-export async function GET() {
+async function requireAdmin() {
   const user = await getSessionUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!user) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+  if (user.role !== "admin") return { error: NextResponse.json({ error: "Forbidden: admin only" }, { status: 403 }) };
+  return { user };
+}
+
+export async function GET() {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
 
   const supabase = getSupabase();
   const { data, error } = await supabase
@@ -83,14 +128,15 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
 
   try {
     const { name, url, transport = "streamable_http", auth_type = "none", auth_token = "" } = await req.json();
-    if (!name || !url || !isSafeExternalUrl(url.trim())) {
-      return NextResponse.json({ error: "Valid external Server name and URL are required." }, { status: 400 });
+    if (!name || !url) {
+      return NextResponse.json({ error: "Server name and URL are required." }, { status: 400 });
     }
+    await assertSafeUrl(url.trim());
 
     let tools: unknown[] = [];
     let status = "connected";
@@ -121,14 +167,14 @@ export async function POST(req: NextRequest) {
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ server: data, warning: errorMsg || undefined });
-  } catch {
-    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Invalid request" }, { status: 400 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
 
   const { id, action, disabled_tools } = await req.json();
   if (!id) return NextResponse.json({ error: "Missing server id" }, { status: 400 });
@@ -165,8 +211,8 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
