@@ -4,7 +4,9 @@ import { cookies } from "next/headers";
 const SESSION_COOKIE = "tra_studio_session";
 
 function getSecret(): string {
-  return process.env.SESSION_SECRET || "tra-api-studio-dev-secret-change-in-prod";
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === "production") throw new Error("SESSION_SECRET is required in production");
+  return "tra-dev-only-secret";
 }
 
 export function hashPassword(password: string): string {

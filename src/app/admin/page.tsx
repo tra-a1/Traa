@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Database, Lock, MessageSquare, RefreshCw, Trash2, BookOpen } from "lucide-react";
 import { TraLogo } from "@/components/TraLogo";
-import { supabase } from "@/lib/supabase";
 
 interface SessionRow {
   id: string;
@@ -14,7 +13,7 @@ interface SessionRow {
   updated_at: number;
 }
 
-const ADMIN_PASS = "Sopheaktra170129";
+const ADMIN_PASS = "";
 
 export default function AdminDashboard() {
   const [unlocked, setUnlocked] = useState(false);
@@ -44,16 +43,12 @@ export default function AdminDashboard() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [{ data: sessionData }, { count: wordsCount }] = await Promise.all([
-        supabase
-          .from("chat_sessions")
-          .select("id, title, model, messages, updated_at")
-          .order("updated_at", { ascending: false })
-          .limit(50),
-        supabase.from("khmer_words").select("*", { count: "exact", head: true }),
-      ]);
-      setSessions((sessionData as SessionRow[]) || []);
-      setKhmerWordsCount(wordsCount || 0);
+      const res = await fetch("/api/admin/data");
+      if (res.ok) {
+        const d = await res.json();
+        setSessions((d.sessions as SessionRow[]) || []);
+        setKhmerWordsCount((d.words || []).length);
+      }
     } catch {
       // ignore
     } finally {
@@ -112,7 +107,7 @@ export default function AdminDashboard() {
   }
 
   const handleDelete = async (id: string) => {
-    await supabase.from("chat_sessions").delete().eq("id", id);
+    await fetch("/api/admin/data?id=" + encodeURIComponent(id), { method: "DELETE" });
     setSessions((prev) => prev.filter((s) => s.id !== id));
   };
 
