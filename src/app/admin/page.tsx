@@ -13,7 +13,6 @@ interface SessionRow {
   updated_at: number;
 }
 
-const ADMIN_PASS = "";
 
 export default function AdminDashboard() {
   const [unlocked, setUnlocked] = useState(false);
@@ -29,9 +28,14 @@ export default function AdminDashboard() {
     }
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password === ADMIN_PASS) {
+    const res = await fetch("/api/admin-auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    if (res.ok) {
       setUnlocked(true);
       setAuthError("");
       sessionStorage.setItem("tra_admin_ok", "1");

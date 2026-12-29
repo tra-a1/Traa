@@ -5,7 +5,7 @@ import { getGeminiApiKeys, SYSTEM_INSTRUCTION } from "@/lib/gemini";
 
 const TRA_MODELS = [
   { id: "gemini-3.5-flash-lite", name: "Dopie Fast" },
-  { id: "gemini-2.5-flash", name: "Dopie Pro" },
+  { id: "gemini-3.5-flash-lite", name: "Dopie Pro" },
 ];
 
 const MCP_TOOLS = [
