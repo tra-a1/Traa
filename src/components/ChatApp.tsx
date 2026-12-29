@@ -88,8 +88,14 @@ export function ChatApp() {
       if (raw) {
         const parsed = JSON.parse(raw) as ChatSession[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setSessions(parsed);
-          setActiveId(parsed[0].id);
+          if (parsed[0].messages.length === 0) {
+            setSessions(parsed);
+            setActiveId(parsed[0].id);
+          } else {
+            const fresh = createNewSession();
+            setSessions([fresh, ...parsed]);
+            setActiveId(fresh.id);
+          }
           if (!localStorage.getItem("dopie_profile")) {
       setNeedsOnboarding(true);
     }
