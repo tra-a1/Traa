@@ -1,0 +1,17 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="48%" r="60%">
+      <stop offset="0%" stop-color="#222226"/>
+      <stop offset="65%" stop-color="#0E0E10"/>
+      <stop offset="100%" stop-color="#050506"/>
+    </radialGradient>
+    <linearGradient id="starGrad" x1="120" y1="80" x2="392" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#E5E7EB"/>
+      <stop offset="100%" stop-color="#B8BDC7"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect x="6" y="6" width="500" height="500" rx="108" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="4"/>
+  <path d="M256 72C269 194 318 243 440 256C318 269 269 318 256 440C243 318 194 269 72 256C194 243 243 194 256 72Z" fill="url(#starGrad)"/>
+</svg>
