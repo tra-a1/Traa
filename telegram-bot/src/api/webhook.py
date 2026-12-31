@@ -10,9 +10,11 @@ Env vars on the Vercel project tra-telegram-bot:
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
@@ -20,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 TG = 'https://api.telegram.org/bot'
 MCP = 'https://traa.cc.cd/api/mcp'
+CHAT = 'https://traa.cc.cd/api/chat'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
 MAX_LEN = 4096
 NL = chr(10)
@@ -27,6 +30,8 @@ HINT = 'Reply briefly and directly in the same language as the user.'
 HISTORY_TURNS = 6
 ENTRY_CHARS = 400
 ASK_TIMEOUT = 25
+CHAT_MODEL = 'gemini-3.5-flash-lite'
+EDIT_EVERY = 1.5
 
 
 def env(name, default=''):
@@ -68,13 +73,18 @@ def chunks(text):
 
 
 def send(token, chat_id, text, reply_to=None):
+    last_id = None
     for part in chunks(text):
         payload = {'chat_id': chat_id, 'text': part}
         if reply_to:
             payload['reply_to_message_id'] = reply_to
             payload['allow_sending_without_reply'] = True
-        tg(token, 'sendMessage', payload)
+        res = tg(token, 'sendMessage', payload)
+        result = res.get('result') if isinstance(res, dict) else None
+        if isinstance(result, dict) and result.get('message_id'):
+            last_id = result['message_id']
         reply_to = None
+    return last_id
 
 
 def type_loop(token, chat_id, done):
@@ -138,6 +148,44 @@ def ask_tra(prompt, api_key):
             if isinstance(value, str) and value.strip():
                 return value.strip()
     raise RuntimeError('unexpected response from TRA API')
+
+
+def clip(text):
+    if len(text) > MAX_LEN - 3:
+        return text[:MAX_LEN - 3] + '...'
+    return text
+
+
+def stream_chat(messages, on_partial):
+    payload = {'messages': messages, 'model': CHAT_MODEL}
+    req = urllib.request.Request(
+        env('TRA_CHAT_URL', CHAT),
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    dec = codecs.getincrementaldecoder('utf-8')('replace')
+    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+        status = getattr(r, 'status', 200)
+        if status != 200:
+            raw = r.read().decode('utf-8', 'replace')
+            raise RuntimeError('chat HTTP ' + str(status) + ' ' + raw[:160])
+        read1 = getattr(r, 'read1', r.read)
+        acc = []
+        last = 0.0
+        while True:
+            chunk = read1(256)
+            if not chunk:
+                break
+            piece = dec.decode(chunk)
+            if not piece:
+                continue
+            acc.append(piece)
+            now = time.time()
+            if now - last >= EDIT_EVERY:
+                last = now
+                on_partial(''.join(acc))
+    return ''.join(acc).strip()
 
 
 def handle(update):
@@ -217,15 +265,72 @@ def handle(update):
         ).start()
     except Exception:
         pass
-    try:
-        reply = ask_tra(prompt, api_key)
-    except Exception as e:
-        done.set()
-        send(token, chat_id, 'TRA AI error: ' + str(e), reply_to)
-        return
+
+    msgs = [
+        {'role': m['role'], 'content': m['content'][:ENTRY_CHARS]}
+        for m in history
+    ]
+    msgs.append({'role': 'user', 'content': text + NL + NL + HINT})
+
+    mid = send(token, chat_id, '...', reply_to)
+    reply = ''
+    state = {'last': 0.0, 'text': '...'}
+    if mid:
+
+        def on_partial(partial):
+            now = time.time()
+            if now - state['last'] < EDIT_EVERY:
+                return
+            body = partial.strip()
+            if not body:
+                return
+            body = clip(body)
+            if body == state['text']:
+                return
+            state['last'] = now
+            state['text'] = body
+            tg(
+                token,
+                'editMessageText',
+                {'chat_id': chat_id, 'message_id': mid, 'text': body},
+            )
+
+        try:
+            reply = stream_chat(msgs, on_partial)
+        except Exception:
+            reply = ''
+    if not reply:
+        try:
+            reply = ask_tra(prompt, api_key)
+        except Exception as e:
+            done.set()
+            if mid:
+                tg(
+                    token,
+                    'editMessageText',
+                    {
+                        'chat_id': chat_id,
+                        'message_id': mid,
+                        'text': 'TRA AI error: ' + str(e)[:MAX_LEN - 64],
+                    },
+                )
+            else:
+                send(token, chat_id, 'TRA AI error: ' + str(e), reply_to)
+            return
     done.set()
 
-    send(token, chat_id, reply, reply_to)
+    parts = chunks(reply)
+    if mid:
+        if parts[0] != state['text']:
+            tg(
+                token,
+                'editMessageText',
+                {'chat_id': chat_id, 'message_id': mid, 'text': parts[0]},
+            )
+        for part in parts[1:]:
+            tg(token, 'sendMessage', {'chat_id': chat_id, 'text': part})
+    else:
+        send(token, chat_id, reply, reply_to)
     history.append({'role': 'user', 'content': text})
     history.append({'role': 'assistant', 'content': reply[:ENTRY_CHARS]})
     del history[:-HISTORY_TURNS * 2]
@@ -274,6 +379,13 @@ class handler(BaseHTTPRequestHandler):
                     body['selftest'] = {'ok': True, 'reply': ask_tra('Say pong', key)[:200]}
                 except Exception as e:
                     body['selftest'] = {'ok': False, 'error': str(e)}
+            try:
+                got = stream_chat(
+                    [{'role': 'user', 'content': 'Say pong'}], lambda t: None
+                )[:200]
+                body['chat_stream'] = {'ok': bool(got), 'reply': got}
+            except Exception as e:
+                body['chat_stream'] = {'ok': False, 'error': str(e)}
         if token:
             info = tg(token, 'getWebhookInfo', {}, timeout=8)
             r = info.get('result') or {}
