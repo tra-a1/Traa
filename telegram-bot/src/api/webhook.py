@@ -11,6 +11,7 @@ Env vars on the Vercel project tra-telegram-bot:
 from __future__ import annotations
 
 import codecs
+import hashlib
 import json
 import os
 import threading
@@ -47,6 +48,21 @@ def hidden_check(head, tail):
         return False
     ok = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
     return all(c in ok for c in tail)
+
+
+def tenant_secret(token):
+    return hashlib.sha256(token.encode()).hexdigest()[:48]
+
+
+def inbound_check(path, given):
+    q = parse_qs(urlparse(path).query)
+    tenant = (q.get('t') or [''])[0].strip()
+    if tenant:
+        if not valid_token(tenant):
+            return (False, None)
+        return (given == tenant_secret(tenant), tenant)
+    expected = env('WEBHOOK_SECRET')
+    return (not expected or given == expected, None)
 
 
 def env(name, default=''):
@@ -414,9 +430,9 @@ class handler(BaseHTTPRequestHandler):
         self.out(200, body)
 
     def do_POST(self):  # noqa: N802
-        expected = env('WEBHOOK_SECRET')
         given = (self.headers.get('X-Telegram-Bot-Api-Secret-Token') or '').strip()
-        if expected and given != expected:
+        ok, tenant = inbound_check(self.path, given)
+        if not ok:
             self.out(401, {'ok': False, 'error': 'unauthorized'})
             return
         try:
@@ -424,11 +440,6 @@ class handler(BaseHTTPRequestHandler):
             update = json.loads((self.rfile.read(n) if n > 0 else b'{}').decode() or '{}')
         except Exception:
             update = {}
-        q = parse_qs(urlparse(self.path).query)
-        tenant = (q.get('t') or [''])[0].strip()
-        if tenant and not valid_token(tenant):
-            self.out(400, {'ok': False, 'error': 'bad token'})
-            return
         try:
             handle(update, tenant or None)
         except Exception:
