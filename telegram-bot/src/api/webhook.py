@@ -145,6 +145,29 @@ def send(token, chat_id, text, reply_to=None):
     return last_id
 
 
+def send_start(token, chat_id):
+    lines = [
+        'Hello! I am dopieGPT.',
+        '',
+        'Send me any text message and dopie will answer.',
+        '',
+        'To make your own bot like me, press the button and paste your @BotFather token.',
+    ]
+    tg(
+        token,
+        'sendMessage',
+        {
+            'chat_id': chat_id,
+            'text': NL.join(lines),
+            'reply_markup': {
+                'inline_keyboard': [
+                    [{'text': 'Create my bot', 'url': SETUP}]
+                ]
+            },
+        },
+    )
+
+
 def send_form(token, chat_id):
     lines = [
         'Fill this form to connect your bot:',
@@ -286,15 +309,7 @@ def handle(update, token_override=None):
     cmd = text.split()[0].split('@')[0].lower() if text.startswith('/') else ''
 
     if cmd in ('/start', '/help'):
-        send(
-            token,
-            chat_id,
-            NL.join([
-                'Hello! I am dopieGPT.',
-                '',
-                'Send me any text message and dopie will answer.',
-            ]),
-        )
+        send_start(token, chat_id)
         return
     if cmd == '/id':
         send(token, chat_id, 'Your Telegram user id: ' + user_id)
