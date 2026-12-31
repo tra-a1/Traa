@@ -25,7 +25,6 @@ TG = 'https://api.telegram.org/bot'
 MCP = 'https://traa.cc.cd/api/mcp'
 CHAT = 'https://traa.cc.cd/api/chat'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
-SETUP = 'https://tra-telegram-bot.vercel.app/api/setup'
 MAX_LEN = 4096
 NL = chr(10)
 HINT = 'Reply briefly and directly in the same language as the user.'
@@ -80,7 +79,7 @@ def activate(token):
         'setWebhook',
         {
             'url': hook_url,
-            'allowed_updates': ['message', 'edited_message'],
+            'allowed_updates': ['message', 'edited_message', 'callback_query'],
             'secret_token': tenant_secret(token),
         },
     )
@@ -151,7 +150,7 @@ def send_start(token, chat_id):
         '',
         'Send me any text message and dopie will answer.',
         '',
-        'To make your own bot like me, press the button and paste your @BotFather token.',
+        'To make your own bot like me, press the button below.',
     ]
     tg(
         token,
@@ -161,33 +160,24 @@ def send_start(token, chat_id):
             'text': NL.join(lines),
             'reply_markup': {
                 'inline_keyboard': [
-                    [{'text': 'Create my bot', 'url': SETUP}]
+                    [{'text': 'Create my bot', 'callback_data': 'create'}]
                 ]
             },
         },
     )
 
 
-def send_form(token, chat_id):
+def send_token_prompt(token, chat_id):
     lines = [
-        'Fill this form to connect your bot:',
-        SETUP,
+        'To make your own bot like me:',
         '',
-        'Paste your @BotFather token and press the button on that page.',
+        '1. Open @BotFather in Telegram and send /newbot',
+        '2. Copy the token bot gives you',
+        '3. Send that token here to me',
+        '',
+        'I will connect your bot and it will answer like dopieGPT.',
     ]
-    tg(
-        token,
-        'sendMessage',
-        {
-            'chat_id': chat_id,
-            'text': NL.join(lines),
-            'reply_markup': {
-                'inline_keyboard': [
-                    [{'text': 'Open form', 'url': SETUP}]
-                ]
-            },
-        },
-    )
+    tg(token, 'sendMessage', {'chat_id': chat_id, 'text': NL.join(lines)})
 
 
 def type_loop(token, chat_id, done):
@@ -295,6 +285,13 @@ def handle(update, token_override=None):
     token = (token_override or '').strip() or env('BOT_TOKEN')
     if not token:
         return
+    cq = update.get('callback_query')
+    if isinstance(cq, dict):
+        cq_chat = ((cq.get('message') or {}).get('chat') or {}).get('id')
+        tg(token, 'answerCallbackQuery', {'callback_query_id': cq.get('id')})
+        if cq_chat is not None:
+            send_token_prompt(token, cq_chat)
+        return
     msg = update.get('message') or update.get('edited_message')
     if not isinstance(msg, dict):
         return
@@ -336,10 +333,10 @@ def handle(update, token_override=None):
         return
 
     if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
-        send_form(token, chat_id)
+        send_token_prompt(token, chat_id)
         return
     if text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
-        send_form(token, chat_id)
+        send_token_prompt(token, chat_id)
         return
 
     if ' ' not in text and valid_token(text):
@@ -484,10 +481,30 @@ class handler(BaseHTTPRequestHandler):
             'tra_api_key': bool(env('TRA_API_KEY')),
             'webhook_url': HOOK,
         }
+        hook_t = (q.get('t') or [''])[0].strip()
+        if action == 'sethook' and hook_t and valid_token(hook_t):
+            res = tg(
+                hook_t,
+                'setWebhook',
+                {
+                    'url': HOOK + '?' + urlencode({'t': hook_t}),
+                    'allowed_updates': [
+                        'message',
+                        'edited_message',
+                        'callback_query',
+                    ],
+                    'secret_token': tenant_secret(hook_t),
+                },
+            )
+            body['sethook'] = {
+                'ok': res.get('ok'),
+                'description': res.get('description'),
+            }
+            body['tenant'] = hook_t.split(':')[0] + ':****'
         if action == 'setup' and token:
             hook = {
                 'url': HOOK,
-                'allowed_updates': ['message', 'edited_message'],
+                'allowed_updates': ['message', 'edited_message', 'callback_query'],
                 'secret_token': secret,
             }
             body['setWebhook'] = tg(token, 'setWebhook', hook)
