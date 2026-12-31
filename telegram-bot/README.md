@@ -1,0 +1,73 @@
+# tra-telegram-bot (Vercel)
+
+Telegram webhook bot for TRA AI, deployed as a Python serverless function on the
+Vercel project `tra-telegram-bot` (team `tra-a1's projects`).
+
+## Live endpoint
+
+- `GET  https://tra-telegram-bot.vercel.app/api/webhook`
+  health check + Telegram `getWebhookInfo` (shows whether the webhook is set)
+- `POST https://tra-telegram-bot.vercel.app/api/webhook`
+  Telegram updates (verified with `X-Telegram-Bot-Api-Secret-Token`)
+
+Admin/setup actions (GET, require `?secret=<WEBHOOK_SECRET>`):
+
+- `?action=setup` — calls Telegram `setWebhook` for the bot
+- `?action=selftest` — calls TRA AI (`/api/mcp`, `tra_chat`) and returns the reply
+
+## Vercel environment variables (production)
+
+| Key | Purpose |
+| --- | --- |
+| `BOT_TOKEN` | Telegram bot token from @BotFather |
+| `WEBHOOK_SECRET` | `secret_token` used with `setWebhook`, checked on every POST |
+| `TRA_API_KEY` | Bearer key for the TRA Cloud AI MCP endpoint |
+| `TRA_API_URL` | optional, default `https://traa.cc.cd/api/mcp` |
+| `TELEGRAM_ADMIN_ID` | optional numeric Telegram user id allowed to use `/admin` |
+
+## Files
+
+```
+src/api/webhook.py       Vercel Python function (handler) — standard library only
+src/requirements.txt     no third-party dependencies
+.python-version          pins Python 3.12
+```
+
+Only `api/webhook.py` (at `src/api/webhook.py` in this folder) and `requirements.txt`
+are uploaded to Vercel; keep this folder in sync with what is deployed.
+
+## Commands
+
+`/start`, `/help`, `/id`, `/status`, `/clear` — any other text message is answered by
+TRA AI (Dopie). Replies longer than 4096 characters are split automatically.
+
+## Deploy
+
+The Vercel project `tra-telegram-bot` is **not linked to GitHub** (no repository
+connection), so pushes to `tra-a1/Traa` do not redeploy it. Deploy one of these ways:
+
+1. Vercel dashboard → project `tra-telegram-bot` → upload/paste the two files, or
+2. With the Vercel CLI from this folder:
+
+   ```bash
+   cd telegram-bot
+   vercel link   # choose tra-a1's projects -> tra-telegram-bot
+   vercel deploy --prod
+   ```
+
+   Note: when deploying through the CLI/API the file paths are relative to the
+   project root, i.e. `api/webhook.py` and `requirements.txt` (the `src/` prefix in
+   this repo is only the folder layout for the Python runtime).
+
+## After deploying
+
+```bash
+# 1. health + webhook state
+curl -sS https://tra-telegram-bot.vercel.app/api/webhook
+
+# 2. AI backend self test (replace secret)
+curl -sS "https://tra-telegram-bot.vercel.app/api/webhook?action=selftest&secret=<WEBHOOK_SECRET>"
+
+# 3. re-register the Telegram webhook with the secret (replace secret)
+curl -sS "https://tra-telegram-bot.vercel.app/api/webhook?action=setup&secret=<WEBHOOK_SECRET>"
+```
