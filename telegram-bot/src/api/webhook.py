@@ -27,10 +27,10 @@ CHAT = 'https://traa.cc.cd/api/chat'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
 MAX_LEN = 4096
 NL = chr(10)
-HINT = 'Reply briefly and directly in the same language as the user.'
+HINT = 'Reply in the same language as the user. Be thorough when the question needs it.'
 HISTORY_TURNS = 6
-ENTRY_CHARS = 400
-ASK_TIMEOUT = 25
+HISTORY_CHARS = 3000
+ASK_TIMEOUT = 55
 CHAT_MODEL = 'gemini-3.5-flash-lite'
 EDIT_EVERY = 1.5
 THINKING = ''.join(chr(c) for c in (6016, 6086, 6038, 6075, 6020, 6018, 6071, 6031,))
@@ -282,7 +282,7 @@ def ask_tra(prompt, api_key):
 
 def clip(text):
     if len(text) > MAX_LEN - 3:
-        return text[:MAX_LEN - 3] + '...'
+        return '...' + text[-(MAX_LEN - 3):]
     return text
 
 
@@ -416,11 +416,15 @@ def handle(update, token_override=None):
     if len(CONTEXT) > 200 and chat_id not in CONTEXT:
         CONTEXT.clear()
     history = CONTEXT.setdefault(chat_id, [])
+    seen = [
+        {'role': m['role'], 'content': m['content'][-HISTORY_CHARS:]}
+        for m in history
+    ]
     prompt = text
-    if history:
+    if seen:
         prompt = NL.join([
             'Conversation so far:',
-            NL.join(m['role'] + ': ' + m['content'][:ENTRY_CHARS] for m in history),
+            NL.join(m['role'] + ': ' + m['content'] for m in seen),
             '',
             'user: ' + text,
         ])
@@ -435,7 +439,7 @@ def handle(update, token_override=None):
         pass
 
     msgs = [
-        {'role': m['role'], 'content': m['content'][:ENTRY_CHARS]}
+        {'role': m['role'], 'content': m['content'][-HISTORY_CHARS:]}
         for m in history
     ]
     msgs.append({'role': 'user', 'content': text + NL + NL + HINT})
@@ -500,7 +504,7 @@ def handle(update, token_override=None):
     else:
         send(token, chat_id, reply, reply_to)
     history.append({'role': 'user', 'content': text})
-    history.append({'role': 'assistant', 'content': reply[:ENTRY_CHARS]})
+    history.append({'role': 'assistant', 'content': reply})
     del history[:-HISTORY_TURNS * 2]
 
 
