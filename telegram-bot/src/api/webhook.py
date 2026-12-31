@@ -529,6 +529,11 @@ def handle(update, token_override=None):
             reply = ''
     if not reply:
         try:
+            reply = stream_chat(msgs, lambda t: None)
+        except Exception:
+            reply = ''
+    if not reply:
+        try:
             reply = ask_tra(prompt, api_key)
         except Exception as e:
             done.set()
@@ -621,12 +626,12 @@ class handler(BaseHTTPRequestHandler):
         if action == 'selftest':
             key = env('TRA_API_KEY')
             if not key:
-                body['selftest'] = {'ok': False, 'error': 'TRA_API_KEY not set'}
+                body['mcp'] = {'ok': False, 'error': 'TRA_API_KEY not set'}
             else:
                 try:
-                    body['selftest'] = {'ok': True, 'reply': ask_tra('Say pong', key)[:200]}
+                    body['mcp'] = {'ok': True, 'reply': ask_tra('Say pong', key)[:200]}
                 except Exception as e:
-                    body['selftest'] = {'ok': False, 'error': str(e)}
+                    body['mcp'] = {'ok': False, 'error': str(e)}
             try:
                 got = stream_chat(
                     [{'role': 'user', 'content': 'Say pong'}], lambda t: None
@@ -634,6 +639,14 @@ class handler(BaseHTTPRequestHandler):
                 body['chat_stream'] = {'ok': bool(got), 'reply': got}
             except Exception as e:
                 body['chat_stream'] = {'ok': False, 'error': str(e)}
+            body['selftest'] = {
+                'ok': bool(
+                    body.get('mcp', {}).get('ok')
+                    or body.get('chat_stream', {}).get('ok')
+                ),
+                'primary': 'chat_stream',
+                'fallback': 'mcp',
+            }
         check_token = (q.get('t') or [''])[0].strip()
         if check_token and valid_token(check_token):
             token = check_token
