@@ -25,6 +25,7 @@ TG = 'https://api.telegram.org/bot'
 MCP = 'https://traa.cc.cd/api/mcp'
 CHAT = 'https://traa.cc.cd/api/chat'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
+SETUP = 'https://tra-telegram-bot.vercel.app/api/setup'
 MAX_LEN = 4096
 NL = chr(10)
 HINT = 'Reply briefly and directly in the same language as the user.'
@@ -142,6 +143,28 @@ def send(token, chat_id, text, reply_to=None):
             last_id = result['message_id']
         reply_to = None
     return last_id
+
+
+def send_form(token, chat_id):
+    lines = [
+        'Fill this form to connect your bot:',
+        SETUP,
+        '',
+        'Paste your @BotFather token and press the button on that page.',
+    ]
+    tg(
+        token,
+        'sendMessage',
+        {
+            'chat_id': chat_id,
+            'text': NL.join(lines),
+            'reply_markup': {
+                'inline_keyboard': [
+                    [{'text': 'Open form', 'url': SETUP}]
+                ]
+            },
+        },
+    )
 
 
 def type_loop(token, chat_id, done):
@@ -295,6 +318,13 @@ def handle(update, token_override=None):
         admin = env('TELEGRAM_ADMIN_ID')
         ok = bool(admin) and admin == user_id
         send(token, chat_id, ('chat_id=' + str(chat_id)) if ok else 'Admin only.')
+        return
+
+    if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
+        send_form(token, chat_id)
+        return
+    if text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
+        send_form(token, chat_id)
         return
 
     if ' ' not in text and valid_token(text):
