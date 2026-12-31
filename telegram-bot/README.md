@@ -13,7 +13,8 @@ Vercel project `tra-telegram-bot` (team `tra-a1's projects`).
 Admin/setup actions (GET, require `?secret=<WEBHOOK_SECRET>`):
 
 - `?action=setup` — calls Telegram `setWebhook` for the bot
-- `?action=selftest` — calls TRA AI (`/api/mcp`, `tra_chat`) and returns the reply
+- `?action=selftest` — calls TRA AI twice: `/api/mcp` (`tra_chat`) and the
+  streaming `/api/chat` path, and returns both replies
 
 ## Vercel environment variables (production)
 
@@ -22,7 +23,8 @@ Admin/setup actions (GET, require `?secret=<WEBHOOK_SECRET>`):
 | `BOT_TOKEN` | Telegram bot token from @BotFather |
 | `WEBHOOK_SECRET` | `secret_token` used with `setWebhook`, checked on every POST |
 | `TRA_API_KEY` | Bearer key for the TRA Cloud AI MCP endpoint |
-| `TRA_API_URL` | optional, default `https://traa.cc.cd/api/mcp` |
+| `TRA_API_URL` | optional, default `https://traa.cc.cd/api/mcp` (fallback path) |
+| `TRA_CHAT_URL` | optional, default `https://traa.cc.cd/api/chat` (fast streaming path) |
 | `TELEGRAM_ADMIN_ID` | optional numeric Telegram user id allowed to use `/admin` |
 
 ## Files
@@ -40,6 +42,18 @@ are uploaded to Vercel; keep this folder in sync with what is deployed.
 
 `/start`, `/help`, `/id`, `/status`, `/clear` — any other text message is answered by
 TRA AI (Dopie). Replies longer than 4096 characters are split automatically.
+
+## Latency design
+
+- The reply is **streamed** from `POST https://traa.cc.cd/api/chat` (Gemini
+  `generateContentStream`) and the bot edits one Telegram message every ~1.5 s, so
+  text starts appearing before the model has finished.
+- A `...` placeholder is sent immediately so the user sees the bot is working;
+  `sendChatAction` typing runs in a background thread and never blocks the reply.
+- If the streaming path fails, the bot falls back to the non-streaming MCP
+  `tra_chat` call, so behaviour degrades gracefully.
+- Chat memory sent upstream is capped: last 6 turns, 400 characters per message,
+  plus a "reply briefly" hint to keep answers short and fast.
 
 ## Deploy
 
