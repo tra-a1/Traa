@@ -154,12 +154,6 @@ def handle(update):
                 'Hello! I am dopieGPT.',
                 '',
                 'Send me any text message and dopie will answer.',
-                '',
-                'Commands:',
-                '/start - help',
-                '/id - your Telegram user id',
-                '/status - bot status',
-                '/clear - reset conversation',
             ]),
         )
         return
