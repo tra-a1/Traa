@@ -1,0 +1,14 @@
+{
+  "appId": "cd.cc.traa.app",
+  "appName": "Dopie",
+  "webDir": "public",
+  "server": {
+    "url": "https://traa.cc.cd",
+    "cleartext": false,
+    "allowNavigation": [
+      "traa.cc.cd",
+      "github.com",
+      "*.github.com"
+    ]
+  }
+}

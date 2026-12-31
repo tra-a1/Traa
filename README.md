@@ -41,3 +41,10 @@ Minimal, modern, premium AI assistant built with Next.js, TypeScript, Tailwind C
    npm run build
    npm start
    ```
+
+### Required Server Environment Variables
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY` (server-only, never expose to browser)
+- `SESSION_SECRET`
+- `ADMIN_PASSWORD`
+
