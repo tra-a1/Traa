@@ -368,6 +368,19 @@ def handle(update, token_override=None):
         ref_from = (ref.get('from') or {}) if isinstance(ref, dict) else {}
         ref_self = bool(own) and str(ref_from.get('username') or '').lower() == own
         if not (mentioned or ref_self):
+            if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
+                send(
+                    token,
+                    chat_id,
+                    'Open a private chat with me to set up a bot.',
+                )
+            elif cmd in ('/start', '/help'):
+                send(token, chat_id, 'Send /ai <question> to ask dopie.')
+            elif cmd == '/clear':
+                CONTEXT.pop(chat_id, None)
+                send(token, chat_id, 'Conversation cleared.')
+            elif cmd == '/id':
+                send(token, chat_id, 'Your Telegram user id: ' + user_id)
             return
         if mentioned and own:
             idx = low.find('@' + own)
@@ -381,9 +394,6 @@ def handle(update, token_override=None):
             return
 
     if cmd in ('/start', '/help') and not ai_prompt:
-        if is_group:
-            send(token, chat_id, 'Send /ai <question> to ask dopie.')
-            return
         send_start(token, chat_id)
         return
     if cmd == '/id':
