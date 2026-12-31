@@ -151,9 +151,9 @@ def handle(update):
             token,
             chat_id,
             NL.join([
-                'Hello! I am the TRA AI bot.',
+                'Hello! I am dopieGPT.',
                 '',
-                'Send me any text message and TRA AI will answer.',
+                'Send me any text message and dopie will answer.',
                 '',
                 'Commands:',
                 '/start - help',
