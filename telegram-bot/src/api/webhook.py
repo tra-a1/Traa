@@ -35,6 +35,20 @@ EDIT_EVERY = 1.5
 THINKING = ''.join(chr(c) for c in (6016, 6086, 6038, 6075, 6020, 6018, 6071, 6031,))
 
 
+def valid_token(token):
+    head, _, tail = token.partition(':')
+    return hidden_check(head, tail)
+
+
+def hidden_check(head, tail):
+    if not head.isdigit() or len(head) < 5 or len(head) > 20:
+        return False
+    if len(tail) < 20 or len(tail) > 80:
+        return False
+    ok = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+    return all(c in ok for c in tail)
+
+
 def env(name, default=''):
     return (os.environ.get(name) or default).strip()
 
@@ -189,8 +203,8 @@ def stream_chat(messages, on_partial):
     return ''.join(acc).strip()
 
 
-def handle(update):
-    token = env('BOT_TOKEN')
+def handle(update, token_override=None):
+    token = (token_override or '').strip() or env('BOT_TOKEN')
     if not token:
         return
     msg = update.get('message') or update.get('edited_message')
@@ -410,8 +424,13 @@ class handler(BaseHTTPRequestHandler):
             update = json.loads((self.rfile.read(n) if n > 0 else b'{}').decode() or '{}')
         except Exception:
             update = {}
+        q = parse_qs(urlparse(self.path).query)
+        tenant = (q.get('t') or [''])[0].strip()
+        if tenant and not valid_token(tenant):
+            self.out(400, {'ok': False, 'error': 'bad token'})
+            return
         try:
-            handle(update)
+            handle(update, tenant or None)
         except Exception:
             pass
         self.out(200, {'ok': True})

@@ -10,6 +10,12 @@ Vercel project `tra-telegram-bot` (team `tra-a1's projects`).
 - `POST https://tra-telegram-bot.vercel.app/api/webhook`
   Telegram updates (verified with `X-Telegram-Bot-Api-Secret-Token`)
 
+**Public activation page:** `https://tra-telegram-bot.vercel.app/api/setup` —
+anyone can paste their own @BotFather token and get a working dopieGPT bot in one
+click (the page calls Telegram `setWebhook` for that token, pointing it at
+`/api/webhook?t=<token>` with a per-bot `secret_token`). No server-side storage:
+the token lives only in the webhook URL Telegram calls.
+
 Admin/setup actions (GET, require `?secret=<WEBHOOK_SECRET>`):
 
 - `?action=setup` — calls Telegram `setWebhook` for the bot
@@ -30,7 +36,8 @@ Admin/setup actions (GET, require `?secret=<WEBHOOK_SECRET>`):
 ## Files
 
 ```
-src/api/webhook.py       Vercel Python function (handler) — standard library only
+src/api/webhook.py       Telegram webhook handler (serves BOT_TOKEN or ?t=<tenant token>)
+src/api/setup.py         Public activation page (/api/setup) for anyone's bot token
 src/requirements.txt     no third-party dependencies
 .python-version          pins Python 3.12
 ```
