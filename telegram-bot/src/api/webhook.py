@@ -343,9 +343,47 @@ def handle(update, token_override=None):
     text = text.strip()
     reply_to = msg.get('message_id')
     user_id = str((msg.get('from') or {}).get('id') or '')
+    chat = msg.get('chat') or {}
+    chat_type = str(chat.get('type') or 'private').lower()
+    is_group = chat_type in ('group', 'supergroup')
     cmd = text.split()[0].split('@')[0].lower() if text.startswith('/') else ''
 
-    if cmd in ('/start', '/help'):
+    ai_prompt = ''
+    if cmd == '/ai':
+        bits = text.split(None, 1)
+        ai_prompt = bits[1].strip() if len(bits) > 1 else ''
+        if not ai_prompt:
+            ref = msg.get('reply_to_message') or {}
+            ref_text = ref.get('text') if isinstance(ref, dict) else ''
+            if isinstance(ref_text, str) and ref_text.strip():
+                ai_prompt = ref_text.strip()
+        if not ai_prompt:
+            send(token, chat_id, 'Usage: /ai <question>', reply_to)
+            return
+    if is_group and not ai_prompt:
+        own = bot_username(token)
+        low = text.lower()
+        mentioned = bool(own) and ('@' + own) in low
+        ref = msg.get('reply_to_message') or {}
+        ref_from = (ref.get('from') or {}) if isinstance(ref, dict) else {}
+        ref_self = bool(own) and str(ref_from.get('username') or '').lower() == own
+        if not (mentioned or ref_self):
+            return
+        if mentioned and own:
+            idx = low.find('@' + own)
+            ai_prompt = (text[:idx] + text[idx + len(own) + 1:]).strip()
+        if not ai_prompt:
+            ref_text = ref.get('text') if isinstance(ref, dict) else ''
+            if isinstance(ref_text, str) and ref_text.strip():
+                ai_prompt = ref_text.strip()
+        if not ai_prompt:
+            send(token, chat_id, 'Usage: /ai <question>', reply_to)
+            return
+
+    if cmd in ('/start', '/help') and not ai_prompt:
+        if is_group:
+            send(token, chat_id, 'Send /ai <question> to ask dopie.')
+            return
         send_start(token, chat_id)
         return
     if cmd == '/id':
@@ -373,13 +411,21 @@ def handle(update, token_override=None):
         return
 
     if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
+        if is_group:
+            send(token, chat_id, 'Open a private chat with me to set up a bot.')
+            return
         send_token_prompt(token, chat_id)
         return
-    if text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
+    if not is_group and text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
         send_token_prompt(token, chat_id)
         return
 
-    if ' ' not in text and valid_token(text):
+    if ai_prompt:
+        text = ai_prompt
+    elif is_group:
+        return
+
+    if not is_group and ' ' not in text and valid_token(text):
         if is_locked(token):
             send(
                 token,
