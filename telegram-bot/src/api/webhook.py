@@ -32,6 +32,7 @@ ENTRY_CHARS = 400
 ASK_TIMEOUT = 25
 CHAT_MODEL = 'gemini-3.5-flash-lite'
 EDIT_EVERY = 1.5
+THINKING = ''.join(chr(c) for c in (6016, 6086, 6038, 6075, 6020, 6018, 6071, 6031,))
 
 
 def env(name, default=''):
@@ -272,9 +273,9 @@ def handle(update):
     ]
     msgs.append({'role': 'user', 'content': text + NL + NL + HINT})
 
-    mid = send(token, chat_id, '...', reply_to)
+    mid = send(token, chat_id, THINKING, reply_to)
     reply = ''
-    state = {'last': 0.0, 'text': '...'}
+    state = {'last': 0.0, 'text': THINKING}
     if mid:
 
         def on_partial(partial):
