@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
@@ -22,6 +23,10 @@ MCP = 'https://traa.cc.cd/api/mcp'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
 MAX_LEN = 4096
 NL = chr(10)
+HINT = 'Reply briefly and directly in the same language as the user.'
+HISTORY_TURNS = 6
+ENTRY_CHARS = 400
+ASK_TIMEOUT = 25
 
 
 def env(name, default=''):
@@ -72,6 +77,12 @@ def send(token, chat_id, text, reply_to=None):
         reply_to = None
 
 
+def type_loop(token, chat_id, done):
+    while not done.is_set():
+        tg(token, 'sendChatAction', {'chat_id': chat_id, 'action': 'typing'}, timeout=3)
+        done.wait(4.0)
+
+
 def ask_tra(prompt, api_key):
     body = {
         'jsonrpc': '2.0',
@@ -89,7 +100,7 @@ def ask_tra(prompt, api_key):
         },
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=45) as r:
+    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
         raw = r.read().decode('utf-8', 'replace')
 
     data = None
@@ -186,8 +197,6 @@ def handle(update):
         send(token, chat_id, 'TRA API key is not configured on the bot.', reply_to)
         return
 
-    tg(token, 'sendChatAction', {'chat_id': chat_id, 'action': 'typing'}, timeout=5)
-
     if len(CONTEXT) > 200 and chat_id not in CONTEXT:
         CONTEXT.clear()
     history = CONTEXT.setdefault(chat_id, [])
@@ -195,20 +204,31 @@ def handle(update):
     if history:
         prompt = NL.join([
             'Conversation so far:',
-            NL.join(m['role'] + ': ' + m['content'] for m in history),
+            NL.join(m['role'] + ': ' + m['content'][:ENTRY_CHARS] for m in history),
             '',
             'user: ' + text,
         ])
+    prompt = prompt + NL + NL + HINT
+
+    done = threading.Event()
+    try:
+        threading.Thread(
+            target=type_loop, args=(token, chat_id, done), daemon=True
+        ).start()
+    except Exception:
+        pass
     try:
         reply = ask_tra(prompt, api_key)
     except Exception as e:
+        done.set()
         send(token, chat_id, 'TRA AI error: ' + str(e), reply_to)
         return
+    done.set()
 
     send(token, chat_id, reply, reply_to)
     history.append({'role': 'user', 'content': text})
-    history.append({'role': 'assistant', 'content': reply[:2000]})
-    del history[:-12]
+    history.append({'role': 'assistant', 'content': reply[:ENTRY_CHARS]})
+    del history[:-HISTORY_TURNS * 2]
 
 
 CONTEXT = {}
