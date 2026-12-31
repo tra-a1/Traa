@@ -1,0 +1,612 @@
+'''TRA AI Telegram bot webhook (Vercel Python serverless function).
+
+Env vars on the Vercel project tra-telegram-bot:
+  BOT_TOKEN         Telegram bot token from @BotFather
+  WEBHOOK_SECRET    secret_token used with setWebhook (verified per request)
+  TRA_API_KEY       TRA Cloud AI API key (Bearer)
+  TRA_API_URL       optional, default https://traa.cc.cd/api/mcp
+  TELEGRAM_ADMIN_ID optional numeric Telegram user id for /admin
+'''
+
+from __future__ import annotations
+
+import codecs
+import hashlib
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlencode, urlparse
+
+TG = 'https://api.telegram.org/bot'
+MCP = 'https://traa.cc.cd/api/mcp'
+CHAT = 'https://traa.cc.cd/api/chat'
+HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
+MAX_LEN = 4096
+NL = chr(10)
+HINT = 'Reply in the same language as the user. Be thorough when the question needs it.'
+HISTORY_TURNS = 6
+HISTORY_CHARS = 3000
+ASK_TIMEOUT = 55
+CHAT_MODEL = 'gemini-3.5-flash-lite'
+EDIT_EVERY = 1.5
+THINKING = ''.join(chr(c) for c in (6016, 6086, 6038, 6075, 6020, 6018, 6071, 6031,))
+LOCKED_BOTS = ('traaichatbot',)
+SELF_NAME = {}
+
+
+def bot_username(token):
+    if token in SELF_NAME:
+        return SELF_NAME[token]
+    me = tg(token, 'getMe', {}, timeout=6)
+    name = ''
+    if isinstance(me, dict) and me.get('ok'):
+        name = ((me.get('result') or {}).get('username') or '').strip().lower()
+    SELF_NAME[token] = name
+    return name
+
+
+def is_locked(token):
+    return bot_username(token) in LOCKED_BOTS
+
+
+def valid_token(token):
+    head, _, tail = token.partition(':')
+    return hidden_check(head, tail)
+
+
+def hidden_check(head, tail):
+    if not head.isdigit() or len(head) < 5 or len(head) > 20:
+        return False
+    if len(tail) < 20 or len(tail) > 80:
+        return False
+    ok = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'
+    return all(c in ok for c in tail)
+
+
+def tenant_secret(token):
+    return hashlib.sha256(token.encode()).hexdigest()[:48]
+
+
+def inbound_check(path, given):
+    q = parse_qs(urlparse(path).query)
+    tenant = (q.get('t') or [''])[0].strip()
+    if tenant:
+        if not valid_token(tenant):
+            return (False, None)
+        return (given == tenant_secret(tenant), tenant)
+    expected = env('WEBHOOK_SECRET')
+    return (not expected or given == expected, None)
+
+
+def activate(token):
+    if is_locked(token):
+        return {'ok': False, 'error': 'This bot is reserved and cannot be used.'}
+    me = tg(token, 'getMe', {})
+    if not me.get('ok'):
+        return {
+            'ok': False,
+            'error': str(me.get('description') or 'Telegram rejected this token'),
+        }
+    username = ((me.get('result') or {}).get('username') or '').strip()
+    hook_url = HOOK + '?' + urlencode({'t': token})
+    res = tg(
+        token,
+        'setWebhook',
+        {
+            'url': hook_url,
+            'allowed_updates': ['message', 'edited_message', 'callback_query'],
+            'secret_token': tenant_secret(token),
+        },
+    )
+    if not res.get('ok'):
+        return {
+            'ok': False,
+            'error': str(res.get('description') or 'setWebhook failed'),
+        }
+    return {'ok': True, 'username': username}
+
+
+def env(name, default=''):
+    return (os.environ.get(name) or default).strip()
+
+
+def tg(token, method, payload, timeout=10):
+    req = urllib.request.Request(
+        TG + token + '/' + method,
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode() or '{}')
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode() or '{}')
+        except Exception:
+            return {'ok': False, 'description': 'HTTP ' + str(e.code)}
+    except Exception as e:
+        return {'ok': False, 'description': str(e)}
+
+
+def chunks(text):
+    text = text.strip()
+    out = []
+    while text:
+        if len(text) <= MAX_LEN:
+            out.append(text)
+            break
+        cut = max(text.rfind(NL, 0, MAX_LEN), text.rfind(' ', 0, MAX_LEN))
+        if cut < MAX_LEN // 2:
+            cut = MAX_LEN
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    return out
+
+
+def send(token, chat_id, text, reply_to=None):
+    last_id = None
+    for part in chunks(text):
+        payload = {'chat_id': chat_id, 'text': part}
+        if reply_to:
+            payload['reply_to_message_id'] = reply_to
+            payload['allow_sending_without_reply'] = True
+        res = tg(token, 'sendMessage', payload)
+        result = res.get('result') if isinstance(res, dict) else None
+        if isinstance(result, dict) and result.get('message_id'):
+            last_id = result['message_id']
+        reply_to = None
+    return last_id
+
+
+def send_start(token, chat_id):
+    if is_locked(token):
+        send(
+            token,
+            chat_id,
+            NL.join([
+                'Hello! I am dopieGPT.',
+                '',
+                'Send me any text message and dopie will answer.',
+            ]),
+        )
+        return
+    lines = [
+        'Hello! I am dopieGPT.',
+        '',
+        'Send me any text message and dopie will answer.',
+        '',
+        'To make your own bot like me, press the button below.',
+    ]
+    tg(
+        token,
+        'sendMessage',
+        {
+            'chat_id': chat_id,
+            'text': NL.join(lines),
+            'reply_markup': {
+                'inline_keyboard': [
+                    [{'text': 'Create my bot', 'callback_data': 'create'}]
+                ]
+            },
+        },
+    )
+
+
+def send_token_prompt(token, chat_id):
+    if is_locked(token):
+        send(
+            token,
+            chat_id,
+            'This bot does not create other bots. Send me any text message and I will answer.',
+        )
+        return
+    lines = [
+        'To make your own bot like me:',
+        '',
+        '1. Open @BotFather in Telegram and send /newbot',
+        '2. Copy the token bot gives you',
+        '3. Send that token here to me',
+        '',
+        'I will connect your bot and it will answer like dopieGPT.',
+    ]
+    tg(token, 'sendMessage', {'chat_id': chat_id, 'text': NL.join(lines)})
+
+
+def type_loop(token, chat_id, done):
+    while not done.is_set():
+        tg(token, 'sendChatAction', {'chat_id': chat_id, 'action': 'typing'}, timeout=3)
+        done.wait(4.0)
+
+
+def ask_tra(prompt, api_key):
+    body = {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {'name': 'tra_chat', 'arguments': {'message': prompt}},
+    }
+    req = urllib.request.Request(
+        env('TRA_API_URL', MCP),
+        data=json.dumps(body).encode(),
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json, text/event-stream',
+            'Authorization': 'Bearer ' + api_key,
+        },
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+        raw = r.read().decode('utf-8', 'replace')
+
+    data = None
+    s = raw.strip()
+    if s.startswith('{'):
+        try:
+            data = json.loads(s)
+        except Exception:
+            data = None
+    if data is None:
+        for line in raw.splitlines():
+            line = line.strip()
+            if line.startswith('data:') and line[5:].strip().startswith('{'):
+                try:
+                    data = json.loads(line[5:].strip())
+                except Exception:
+                    continue
+    if not data:
+        raise RuntimeError('empty response from TRA API')
+    if data.get('error'):
+        err = data['error']
+        raise RuntimeError(str(err.get('message') if isinstance(err, dict) else err))
+
+    result = data.get('result') or {}
+    content = result.get('content') if isinstance(result, dict) else None
+    if isinstance(content, list) and content:
+        text = NL.join(
+            c.get('text', '') for c in content if isinstance(c, dict)
+        ).strip()
+        if text:
+            return text
+    if isinstance(result, dict):
+        for key in ('text', 'reply', 'output', 'message'):
+            value = result.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    raise RuntimeError('unexpected response from TRA API')
+
+
+def clip(text):
+    if len(text) > MAX_LEN - 3:
+        return '...' + text[-(MAX_LEN - 3):]
+    return text
+
+
+def stream_chat(messages, on_partial):
+    payload = {'messages': messages, 'model': CHAT_MODEL}
+    req = urllib.request.Request(
+        env('TRA_CHAT_URL', CHAT),
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    dec = codecs.getincrementaldecoder('utf-8')('replace')
+    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+        status = getattr(r, 'status', 200)
+        if status != 200:
+            raw = r.read().decode('utf-8', 'replace')
+            raise RuntimeError('chat HTTP ' + str(status) + ' ' + raw[:160])
+        read1 = getattr(r, 'read1', r.read)
+        acc = []
+        last = 0.0
+        while True:
+            chunk = read1(256)
+            if not chunk:
+                break
+            piece = dec.decode(chunk)
+            if not piece:
+                continue
+            acc.append(piece)
+            now = time.time()
+            if now - last >= EDIT_EVERY:
+                last = now
+                on_partial(''.join(acc))
+    return ''.join(acc).strip()
+
+
+def handle(update, token_override=None):
+    token = (token_override or '').strip() or env('BOT_TOKEN')
+    if not token:
+        return
+    cq = update.get('callback_query')
+    if isinstance(cq, dict):
+        cq_chat = ((cq.get('message') or {}).get('chat') or {}).get('id')
+        answer = {'callback_query_id': cq.get('id')}
+        if is_locked(token):
+            answer['text'] = 'This bot does not create other bots.'
+        tg(token, 'answerCallbackQuery', answer)
+        if cq_chat is not None and not is_locked(token):
+            send_token_prompt(token, cq_chat)
+        return
+    msg = update.get('message') or update.get('edited_message')
+    if not isinstance(msg, dict):
+        return
+    chat_id = (msg.get('chat') or {}).get('id')
+    text = msg.get('text')
+    if chat_id is None or not isinstance(text, str) or not text.strip():
+        return
+
+    text = text.strip()
+    reply_to = msg.get('message_id')
+    user_id = str((msg.get('from') or {}).get('id') or '')
+    cmd = text.split()[0].split('@')[0].lower() if text.startswith('/') else ''
+
+    if cmd in ('/start', '/help'):
+        send_start(token, chat_id)
+        return
+    if cmd == '/id':
+        send(token, chat_id, 'Your Telegram user id: ' + user_id)
+        return
+    if cmd == '/status':
+        send(
+            token,
+            chat_id,
+            NL.join([
+                'TRA AI bot is online.',
+                'TRA_API_URL: ' + env('TRA_API_URL', MCP),
+                'TRA_API_KEY configured: ' + ('yes' if env('TRA_API_KEY') else 'NO'),
+            ]),
+        )
+        return
+    if cmd == '/clear':
+        CONTEXT.pop(chat_id, None)
+        send(token, chat_id, 'Conversation cleared.')
+        return
+    if cmd == '/admin':
+        admin = env('TELEGRAM_ADMIN_ID')
+        ok = bool(admin) and admin == user_id
+        send(token, chat_id, ('chat_id=' + str(chat_id)) if ok else 'Admin only.')
+        return
+
+    if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
+        send_token_prompt(token, chat_id)
+        return
+    if text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
+        send_token_prompt(token, chat_id)
+        return
+
+    if ' ' not in text and valid_token(text):
+        if is_locked(token):
+            send(
+                token,
+                chat_id,
+                'This bot does not create other bots. Send me any text message and I will answer.',
+            )
+            return
+        if text == token:
+            send(token, chat_id, 'That is my own token. Send me a different bot token.')
+            return
+        if is_locked(text):
+            send(token, chat_id, 'That bot cannot be used here. Send a different bot token.')
+            return
+        tg(token, 'deleteMessage', {'chat_id': chat_id, 'message_id': reply_to})
+        info = activate(text)
+        if info.get('ok'):
+            uname = info.get('username') or ''
+            lines = ['Your bot is live.']
+            if uname:
+                lines.append('Open: https://t.me/' + uname)
+            lines.append(
+                'Send any message to that bot and it will answer like dopieGPT.'
+            )
+            send(token, chat_id, NL.join(lines))
+        else:
+            send(token, chat_id, 'Setup failed: ' + str(info.get('error')))
+        return
+
+    api_key = env('TRA_API_KEY')
+    if not api_key:
+        send(token, chat_id, 'TRA API key is not configured on the bot.', reply_to)
+        return
+
+    if len(CONTEXT) > 200 and chat_id not in CONTEXT:
+        CONTEXT.clear()
+    history = CONTEXT.setdefault(chat_id, [])
+    seen = [
+        {'role': m['role'], 'content': m['content'][-HISTORY_CHARS:]}
+        for m in history
+    ]
+    prompt = text
+    if seen:
+        prompt = NL.join([
+            'Conversation so far:',
+            NL.join(m['role'] + ': ' + m['content'] for m in seen),
+            '',
+            'user: ' + text,
+        ])
+    prompt = prompt + NL + NL + HINT
+
+    done = threading.Event()
+    try:
+        threading.Thread(
+            target=type_loop, args=(token, chat_id, done), daemon=True
+        ).start()
+    except Exception:
+        pass
+
+    msgs = [
+        {'role': m['role'], 'content': m['content'][-HISTORY_CHARS:]}
+        for m in history
+    ]
+    msgs.append({'role': 'user', 'content': text + NL + NL + HINT})
+
+    mid = send(token, chat_id, THINKING, reply_to)
+    reply = ''
+    state = {'last': 0.0, 'text': THINKING}
+    if mid:
+
+        def on_partial(partial):
+            now = time.time()
+            if now - state['last'] < EDIT_EVERY:
+                return
+            body = partial.strip()
+            if not body:
+                return
+            body = clip(body)
+            if body == state['text']:
+                return
+            state['last'] = now
+            state['text'] = body
+            tg(
+                token,
+                'editMessageText',
+                {'chat_id': chat_id, 'message_id': mid, 'text': body},
+            )
+
+        try:
+            reply = stream_chat(msgs, on_partial)
+        except Exception:
+            reply = ''
+    if not reply:
+        try:
+            reply = ask_tra(prompt, api_key)
+        except Exception as e:
+            done.set()
+            if mid:
+                tg(
+                    token,
+                    'editMessageText',
+                    {
+                        'chat_id': chat_id,
+                        'message_id': mid,
+                        'text': 'TRA AI error: ' + str(e)[:MAX_LEN - 64],
+                    },
+                )
+            else:
+                send(token, chat_id, 'TRA AI error: ' + str(e), reply_to)
+            return
+    done.set()
+
+    parts = chunks(reply)
+    if mid:
+        if parts[0] != state['text']:
+            tg(
+                token,
+                'editMessageText',
+                {'chat_id': chat_id, 'message_id': mid, 'text': parts[0]},
+            )
+        for part in parts[1:]:
+            tg(token, 'sendMessage', {'chat_id': chat_id, 'text': part})
+    else:
+        send(token, chat_id, reply, reply_to)
+    history.append({'role': 'user', 'content': text})
+    history.append({'role': 'assistant', 'content': reply})
+    del history[:-HISTORY_TURNS * 2]
+
+
+CONTEXT = {}
+
+
+class handler(BaseHTTPRequestHandler):
+    def out(self, status, body):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):  # noqa: N802
+        token = env('BOT_TOKEN')
+        secret = env('WEBHOOK_SECRET')
+        q = parse_qs(urlparse(self.path).query)
+        action = (q.get('action') or [''])[0]
+        if action and (not secret or (q.get('secret') or [''])[0] != secret):
+            self.out(401, {'ok': False, 'error': 'unauthorized'})
+            return
+        body = {
+            'ok': True,
+            'service': 'tra-telegram-bot',
+            'bot_token': bool(token),
+            'tra_api_key': bool(env('TRA_API_KEY')),
+            'webhook_url': HOOK,
+        }
+        hook_t = (q.get('t') or [''])[0].strip()
+        if action == 'sethook' and hook_t and valid_token(hook_t):
+            res = tg(
+                hook_t,
+                'setWebhook',
+                {
+                    'url': HOOK + '?' + urlencode({'t': hook_t}),
+                    'allowed_updates': [
+                        'message',
+                        'edited_message',
+                        'callback_query',
+                    ],
+                    'secret_token': tenant_secret(hook_t),
+                },
+            )
+            body['sethook'] = {
+                'ok': res.get('ok'),
+                'description': res.get('description'),
+            }
+            body['tenant'] = hook_t.split(':')[0] + ':****'
+        if action == 'setup' and token:
+            hook = {
+                'url': HOOK,
+                'allowed_updates': ['message', 'edited_message', 'callback_query'],
+                'secret_token': secret,
+            }
+            body['setWebhook'] = tg(token, 'setWebhook', hook)
+        if action == 'selftest':
+            key = env('TRA_API_KEY')
+            if not key:
+                body['selftest'] = {'ok': False, 'error': 'TRA_API_KEY not set'}
+            else:
+                try:
+                    body['selftest'] = {'ok': True, 'reply': ask_tra('Say pong', key)[:200]}
+                except Exception as e:
+                    body['selftest'] = {'ok': False, 'error': str(e)}
+            try:
+                got = stream_chat(
+                    [{'role': 'user', 'content': 'Say pong'}], lambda t: None
+                )[:200]
+                body['chat_stream'] = {'ok': bool(got), 'reply': got}
+            except Exception as e:
+                body['chat_stream'] = {'ok': False, 'error': str(e)}
+        check_token = (q.get('t') or [''])[0].strip()
+        if check_token and valid_token(check_token):
+            token = check_token
+            body['tenant'] = check_token.split(':')[0] + ':****'
+        if token:
+            info = tg(token, 'getWebhookInfo', {}, timeout=8)
+            r = info.get('result') or {}
+            body['telegram'] = {
+                'ok': info.get('ok'),
+                'url': r.get('url'),
+                'pending': r.get('pending_update_count'),
+                'error_date': r.get('last_error_date'),
+                'error': r.get('last_error_message'),
+            }
+        self.out(200, body)
+
+    def do_POST(self):  # noqa: N802
+        given = (self.headers.get('X-Telegram-Bot-Api-Secret-Token') or '').strip()
+        ok, tenant = inbound_check(self.path, given)
+        if not ok:
+            self.out(401, {'ok': False, 'error': 'unauthorized'})
+            return
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            update = json.loads((self.rfile.read(n) if n > 0 else b'{}').decode() or '{}')
+        except Exception:
+            update = {}
+        try:
+            handle(update, tenant or None)
+        except Exception:
+            pass
+        self.out(200, {'ok': True})

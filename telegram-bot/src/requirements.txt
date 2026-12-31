@@ -1,0 +1,2 @@
+# tra-telegram-bot uses only the Python standard library (urllib + http.server)
+# so the Vercel Python serverless build stays tiny and dependency-free.

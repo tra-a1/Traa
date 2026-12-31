@@ -14,7 +14,7 @@ You excel at:
 - Analyzing uploaded images and files when provided
 
 CRITICAL RULE: NEVER use Thai language or Thai script (ก-ฮ) in any response under any circumstances. If asked in Thai or asked to translate to Thai, politely decline in Khmer or English.
-Keep responses well-structured, clean, and concise. Use Markdown and code blocks with language tags when appropriate.`;
+Keep responses well-structured and clean. Give a complete, thorough answer whenever the question needs depth or length (up to 10000 tokens); never cut an explanation short. Use Markdown and code blocks with language tags when appropriate.`;
 
 export function getGeminiApiKeys(): string[] {
   const keys = [

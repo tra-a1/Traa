@@ -75,10 +75,11 @@ async function callTraAi(prompt: string): Promise<{ text: string; geminiMs: numb
             systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             generationConfig: {
+              maxOutputTokens: 10000,
               thinkingConfig: { thinkingLevel: "minimal" },
             },
           }),
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(55000),
         }
       );
 

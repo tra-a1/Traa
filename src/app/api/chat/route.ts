@@ -7,6 +7,11 @@ import {
 } from "@/lib/gemini";
 
 export const runtime = "nodejs";
+// Allow long streams (up to 10000 output tokens) without the platform cutting them off.
+export const maxDuration = 60;
+
+// Output budget per reply: up to 10000 tokens.
+const MAX_OUTPUT_TOKENS = 10000;
 
 interface IncomingAttachment {
   name: string;
@@ -122,6 +127,7 @@ export async function POST(req: NextRequest) {
             contents,
             config: {
               systemInstruction: SYSTEM_INSTRUCTION,
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
             },
           });
 
