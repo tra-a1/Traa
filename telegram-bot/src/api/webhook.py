@@ -34,6 +34,23 @@ ASK_TIMEOUT = 25
 CHAT_MODEL = 'gemini-3.5-flash-lite'
 EDIT_EVERY = 1.5
 THINKING = ''.join(chr(c) for c in (6016, 6086, 6038, 6075, 6020, 6018, 6071, 6031,))
+LOCKED_BOTS = ('traaichatbot',)
+SELF_NAME = {}
+
+
+def bot_username(token):
+    if token in SELF_NAME:
+        return SELF_NAME[token]
+    me = tg(token, 'getMe', {}, timeout=6)
+    name = ''
+    if isinstance(me, dict) and me.get('ok'):
+        name = ((me.get('result') or {}).get('username') or '').strip().lower()
+    SELF_NAME[token] = name
+    return name
+
+
+def is_locked(token):
+    return bot_username(token) in LOCKED_BOTS
 
 
 def valid_token(token):
@@ -66,6 +83,8 @@ def inbound_check(path, given):
 
 
 def activate(token):
+    if is_locked(token):
+        return {'ok': False, 'error': 'This bot is reserved and cannot be used.'}
     me = tg(token, 'getMe', {})
     if not me.get('ok'):
         return {
@@ -145,6 +164,17 @@ def send(token, chat_id, text, reply_to=None):
 
 
 def send_start(token, chat_id):
+    if is_locked(token):
+        send(
+            token,
+            chat_id,
+            NL.join([
+                'Hello! I am dopieGPT.',
+                '',
+                'Send me any text message and dopie will answer.',
+            ]),
+        )
+        return
     lines = [
         'Hello! I am dopieGPT.',
         '',
@@ -168,6 +198,13 @@ def send_start(token, chat_id):
 
 
 def send_token_prompt(token, chat_id):
+    if is_locked(token):
+        send(
+            token,
+            chat_id,
+            'This bot does not create other bots. Send me any text message and I will answer.',
+        )
+        return
     lines = [
         'To make your own bot like me:',
         '',
@@ -288,8 +325,11 @@ def handle(update, token_override=None):
     cq = update.get('callback_query')
     if isinstance(cq, dict):
         cq_chat = ((cq.get('message') or {}).get('chat') or {}).get('id')
-        tg(token, 'answerCallbackQuery', {'callback_query_id': cq.get('id')})
-        if cq_chat is not None:
+        answer = {'callback_query_id': cq.get('id')}
+        if is_locked(token):
+            answer['text'] = 'This bot does not create other bots.'
+        tg(token, 'answerCallbackQuery', answer)
+        if cq_chat is not None and not is_locked(token):
             send_token_prompt(token, cq_chat)
         return
     msg = update.get('message') or update.get('edited_message')
@@ -340,8 +380,18 @@ def handle(update, token_override=None):
         return
 
     if ' ' not in text and valid_token(text):
+        if is_locked(token):
+            send(
+                token,
+                chat_id,
+                'This bot does not create other bots. Send me any text message and I will answer.',
+            )
+            return
         if text == token:
             send(token, chat_id, 'That is my own token. Send me a different bot token.')
+            return
+        if is_locked(text):
+            send(token, chat_id, 'That bot cannot be used here. Send a different bot token.')
             return
         tg(token, 'deleteMessage', {'chat_id': chat_id, 'message_id': reply_to})
         info = activate(text)

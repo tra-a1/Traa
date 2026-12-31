@@ -69,6 +69,8 @@ def activate(token):
             'error': str(me.get('description') or 'Telegram rejected this token'),
         }
     username = ((me.get('result') or {}).get('username') or '').strip()
+    if username.lower() in ('traaichatbot',):
+        return {'ok': False, 'error': 'This bot is reserved and cannot be used.'}
     secret = hashlib.sha256(token.encode()).hexdigest()[:48]
     query = urllib.parse.urlencode({'t': token})
     url = WEBHOOK + '?' + query
@@ -76,7 +78,7 @@ def activate(token):
         TG + token + '/setWebhook',
         {
             'url': url,
-            'allowed_updates': ['message', 'edited_message'],
+            'allowed_updates': ['message', 'edited_message', 'callback_query'],
             'secret_token': secret,
             'drop_pending_updates': False,
         },
@@ -92,7 +94,7 @@ def activate(token):
 PAGE_HEAD = (
     '<!doctype html><html lang="km"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    '<title>dopieGPT - ភ្ជាប់ bot Telegram</title><style>'
+    '<title>dopieGPT - &#x1797;&#x17d2;&#x1787;&#x17b6;&#x1794;&#x17cb; bot Telegram</title><style>'
     'body{margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'
     "'Segoe UI',Roboto,'Khmer OS',sans-serif;background:#0f172a;color:#e2e8f0;"
     'display:flex;justify-content:center}main{width:100%;max-width:520px}'
@@ -120,24 +122,28 @@ PAGE_TAIL = '</main></body></html>'
 def form_html(note='', token=''):
     note_html = ''
     if note:
-        note_html = '<div class="box err">' + html.escape(note) + '</div>'
+        note_html = (
+            '<div class="box err">'
+            + html.escape(html.unescape(note))
+            + '</div>'
+        )
     return (
         PAGE_HEAD
-        + '<h1>dopieGPT — ភ្ជាប់ bot Telegram របស់អ្នក</h1>'
-        + '<p>ដាក់ token bot របស់អ្នកនៅខាងក្រោម រួចចុចប៊ូតុង។ '
-        'Bot របស់អ្នកនឹងឆ្លើយតបដូច dopieGPT ភ្លាមៗ។</p>'
+        + '<h1>dopieGPT &#x2014; &#x1797;&#x17d2;&#x1787;&#x17b6;&#x1794;&#x17cb; bot Telegram &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780;</h1>'
+        + '<p>&#x178a;&#x17b6;&#x1780;&#x17cb; token bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780;&#x1793;&#x17c5;&#x1781;&#x17b6;&#x1784;&#x1780;&#x17d2;&#x179a;&#x17c4;&#x1798; &#x179a;&#x17bd;&#x1785;&#x1785;&#x17bb;&#x1785;&#x1794;&#x17ca;&#x17bc;&#x178f;&#x17bb;&#x1784;&#x17d4; '
+        'Bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780;&#x1793;&#x17b9;&#x1784;&#x1786;&#x17d2;&#x179b;&#x17be;&#x1799;&#x178f;&#x1794;&#x178a;&#x17bc;&#x1785; dopieGPT &#x1797;&#x17d2;&#x179b;&#x17b6;&#x1798;&#x17d7;&#x17d4;</p>'
         + note_html
         + '<form method="post" action="/api/setup">'
-        + '<label for="t">Bot token (ពី @BotFather)</label>'
+        + '<label for="t">Bot token (&#x1796;&#x17b8; @BotFather)</label>'
         + '<input id="t" name="t" value="' + html.escape(token) + '" '
         + 'placeholder="123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" '
         + 'autocomplete="off" spellcheck="false">'
-        + '<button type="submit">ភ្ជាប់ bot របស់ខ្ញុំ</button>'
+        + '<button type="submit">&#x1797;&#x17d2;&#x1787;&#x17b6;&#x1794;&#x17cb; bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x1781;&#x17d2;&#x1789;&#x17bb;&#x17c6;</button>'
         + '</form>'
-        + '<ol><li>បើក @BotFather ក្នុង Telegram រួចផ្ញើ /newbot '
-        + '(ឬ /token បើមាន bot រួច)</li>'
-        + '<li>ចម្លង token មកដាក់ក្នុងប្រអប់ខាងលើ</li>'
-        + '<li>ចុចប៊ូតុង រួចផ្ញើសារទៅ bot របស់អ្នក</li></ol>'
+        + '<ol><li>&#x1794;&#x17be;&#x1780; @BotFather &#x1780;&#x17d2;&#x1793;&#x17bb;&#x1784; Telegram &#x179a;&#x17bd;&#x1785;&#x1795;&#x17d2;&#x1789;&#x17be; /newbot '
+        + '(&#x17ac; /token &#x1794;&#x17be;&#x1798;&#x17b6;&#x1793; bot &#x179a;&#x17bd;&#x1785;)</li>'
+        + '<li>&#x1785;&#x1798;&#x17d2;&#x179b;&#x1784; token &#x1798;&#x1780;&#x178a;&#x17b6;&#x1780;&#x17cb;&#x1780;&#x17d2;&#x1793;&#x17bb;&#x1784;&#x1794;&#x17d2;&#x179a;&#x17a2;&#x1794;&#x17cb;&#x1781;&#x17b6;&#x1784;&#x179b;&#x17be;</li>'
+        + '<li>&#x1785;&#x17bb;&#x1785;&#x1794;&#x17ca;&#x17bc;&#x178f;&#x17bb;&#x1784; &#x179a;&#x17bd;&#x1785;&#x1795;&#x17d2;&#x1789;&#x17be;&#x179f;&#x17b6;&#x179a;&#x1791;&#x17c5; bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780;</li></ol>'
         + PAGE_TAIL
     )
 
@@ -147,9 +153,9 @@ def ok_html(info):
     masked = html.escape(info.get('masked') or '')
     body = (
         PAGE_HEAD
-        + '<h1>Bot របស់អ្នកដើរហើយ ✅</h1>'
-        + '<div class="box ok">បានភ្ជាប់ webhook សម្រាប់ <code>' + masked
-        + '</code>។ ផ្ញើសារណាមួយទៅ bot របស់អ្នក វានឹងឆ្លើយភ្លាម។</div>'
+        + '<h1>Bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780;&#x178a;&#x17be;&#x179a;&#x17a0;&#x17be;&#x1799; &#x2705;</h1>'
+        + '<div class="box ok">&#x1794;&#x17b6;&#x1793;&#x1797;&#x17d2;&#x1787;&#x17b6;&#x1794;&#x17cb; webhook &#x179f;&#x1798;&#x17d2;&#x179a;&#x17b6;&#x1794;&#x17cb; <code>' + masked
+        + '</code>&#x17d4; &#x1795;&#x17d2;&#x1789;&#x17be;&#x179f;&#x17b6;&#x179a;&#x178e;&#x17b6;&#x1798;&#x17bd;&#x1799;&#x1791;&#x17c5; bot &#x179a;&#x1794;&#x179f;&#x17cb;&#x17a2;&#x17d2;&#x1793;&#x1780; &#x179c;&#x17b6;&#x1793;&#x17b9;&#x1784;&#x1786;&#x17d2;&#x179b;&#x17be;&#x1799;&#x1797;&#x17d2;&#x179b;&#x17b6;&#x1798;&#x17d4;</div>'
     )
     if username:
         safe = html.escape(username)
@@ -157,9 +163,9 @@ def ok_html(info):
             '<a class="btn" href="https://t.me/' + safe + '">Open @' + safe + '</a>'
         )
     body += (
-        '<p>មុខងារ៖ /start /help /id /status /clear — សារផ្សេងៗ '
-        'dopie ឆ្លើយជំនួសអ្នក។</p>'
-        + '<p><a class="link" href="/api/setup">ភ្ជាប់ bot មួយទៀត</a></p>'
+        '<p>&#x1798;&#x17bb;&#x1781;&#x1784;&#x17b6;&#x179a;&#x17d6; /start /help /id /status /clear &#x2014; &#x179f;&#x17b6;&#x179a;&#x1795;&#x17d2;&#x179f;&#x17c1;&#x1784;&#x17d7; '
+        'dopie &#x1786;&#x17d2;&#x179b;&#x17be;&#x1799;&#x1787;&#x17c6;&#x1793;&#x17bd;&#x179f;&#x17a2;&#x17d2;&#x1793;&#x1780;&#x17d4;</p>'
+        + '<p><a class="link" href="/api/setup">&#x1797;&#x17d2;&#x1787;&#x17b6;&#x1794;&#x17cb; bot &#x1798;&#x17bd;&#x1799;&#x1791;&#x17c0;&#x178f;</a></p>'
     )
     return body + PAGE_TAIL
 
@@ -183,14 +189,14 @@ class handler(BaseHTTPRequestHandler):
         form = urllib.parse.parse_qs(raw)
         token = ((form.get('t') or [''])[0] or '').strip()
         if not token:
-            self.out(400, form_html('សូមដាក់ bot token ជាមុនសិន។'))
+            self.out(400, form_html('&#x179f;&#x17bc;&#x1798;&#x178a;&#x17b6;&#x1780;&#x17cb; bot token &#x1787;&#x17b6;&#x1798;&#x17bb;&#x1793;&#x179f;&#x17b7;&#x1793;&#x17d4;'))
             return
         if not valid_token(token):
             self.out(
                 400,
                 form_html(
-                    'Token នេះមិនត្រូវទម្រង់ Telegram ទេ។ '
-                    'ចម្លងមកទាំងស្រុងពី @BotFather។',
+                    'Token &#x1793;&#x17c1;&#x17c7;&#x1798;&#x17b7;&#x1793;&#x178f;&#x17d2;&#x179a;&#x17bc;&#x179c;&#x1791;&#x1798;&#x17d2;&#x179a;&#x1784;&#x17cb; Telegram &#x1791;&#x17c1;&#x17d4; '
+                    '&#x1785;&#x1798;&#x17d2;&#x179b;&#x1784;&#x1798;&#x1780;&#x1791;&#x17b6;&#x17c6;&#x1784;&#x179f;&#x17d2;&#x179a;&#x17bb;&#x1784;&#x1796;&#x17b8; @BotFather&#x17d4;',
                     token,
                 ),
             )
