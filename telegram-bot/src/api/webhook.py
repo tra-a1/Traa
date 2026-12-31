@@ -240,8 +240,18 @@ def ask_tra(prompt, api_key):
         },
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
-        raw = r.read().decode('utf-8', 'replace')
+    try:
+        with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+            raw = r.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as e:
+        detail = ''
+        try:
+            detail = e.read().decode('utf-8', 'replace')[:300]
+        except Exception:
+            detail = ''
+        raise RuntimeError(
+            'mcp HTTP ' + str(e.code) + ' ' + detail.strip()
+        ) from None
 
     data = None
     s = raw.strip()
