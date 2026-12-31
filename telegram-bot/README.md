@@ -47,8 +47,17 @@ are uploaded to Vercel; keep this folder in sync with what is deployed.
 
 ## Commands
 
-`/start`, `/help`, `/id`, `/status`, `/clear` — any other text message is answered by
-TRA AI (Dopie). Replies longer than 4096 characters are split automatically.
+`/start`, `/help`, `/id`, `/status`, `/clear`, `/ai` — any other text message is
+answered by TRA AI (Dopie). Replies longer than 4096 characters are split
+automatically into several messages.
+
+**Groups:** the bot answers only when addressed: `/ai <question>`,
+`/ai@<botusername> <question>`, `@<botusername> <question>`, or a reply to one of
+its messages. `/ai` without text uses the replied-to message as the question.
+Ordinary group chatter is ignored (so it is safe to make the bot a group admin);
+`/setup` inside a group replies "Open a private chat with me to set up a bot." To
+let the bot see `/ai` in a group it must be a group admin (or have privacy mode
+disabled in @BotFather).
 
 ## Latency design
 
