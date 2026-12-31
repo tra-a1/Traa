@@ -417,6 +417,10 @@ class handler(BaseHTTPRequestHandler):
                 body['chat_stream'] = {'ok': bool(got), 'reply': got}
             except Exception as e:
                 body['chat_stream'] = {'ok': False, 'error': str(e)}
+        check_token = (q.get('t') or [''])[0].strip()
+        if check_token and valid_token(check_token):
+            token = check_token
+            body['tenant'] = check_token.split(':')[0] + ':****'
         if token:
             info = tg(token, 'getWebhookInfo', {}, timeout=8)
             r = info.get('result') or {}
