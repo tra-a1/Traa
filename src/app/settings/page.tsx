@@ -65,7 +65,11 @@ type SectionId =
 
 export default function SettingsPage() {
   const [authUser, setAuthUser] = useState<{ name: string; email: string } | null>(null);
+  const [geminiKey, setGeminiKey] = useState("");
+  const [geminiConnected, setGeminiConnected] = useState(false);
+  const [geminiMsg, setGeminiMsg] = useState("");
   useEffect(() => {
+    fetch("/api/gemini-connect").then((r) => r.json()).then((d) => { if (d?.connected) setGeminiConnected(true); }).catch(() => {});
     fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).then((d) => {
       if (d?.user?.email) setAuthUser(d.user);
     }).catch(() => {});
@@ -229,8 +233,62 @@ const [section, setSection] = useState<SectionId>("menu");
             </a>
           )}
         </div>
+        <div className="mt-3 rounded-2xl border border-neutral-200 bg-white p-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold text-black">Gemini AI Account</p>
+              <p className="text-xs text-neutral-500">{geminiConnected ? "Connected (Helium & DOPIE)" : "Connect your own Gemini API Key"}</p>
+            </div>
+            {geminiConnected && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch("/api/gemini-connect", { method: "DELETE" });
+                  setGeminiConnected(false);
+                  setGeminiMsg("Disconnected");
+                }}
+                className="rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-black"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+          {!geminiConnected && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setGeminiMsg("");
+                const res = await fetch("/api/gemini-connect", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ apiKey: geminiKey }),
+                });
+                const d = await res.json();
+                if (res.ok && d.connected) {
+                  setGeminiConnected(true);
+                  setGeminiKey("");
+                  setGeminiMsg("Connected!");
+                } else {
+                  setGeminiMsg(d.error || "Invalid key");
+                }
+              }}
+              className="mt-3 flex gap-2"
+            >
+              <input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder="Paste Gemini API Key..."
+                className="flex-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs text-black outline-none focus:border-black"
+              />
+              <button type="submit" className="rounded-xl bg-black px-3 py-1.5 text-xs font-medium text-white">
+                Connect
+              </button>
+            </form>
+          )}
+          {geminiMsg && <p className="mt-2 text-xs font-medium text-black">{geminiMsg}</p>}
+        </div>
       </div>
-
       <main className="mx-auto max-w-2xl space-y-6 px-4 py-6 md:px-8">
         {section === "menu" && (
           <>
