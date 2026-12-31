@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 TG = 'https://api.telegram.org/bot'
 MCP = 'https://traa.cc.cd/api/mcp'
@@ -63,6 +63,32 @@ def inbound_check(path, given):
         return (given == tenant_secret(tenant), tenant)
     expected = env('WEBHOOK_SECRET')
     return (not expected or given == expected, None)
+
+
+def activate(token):
+    me = tg(token, 'getMe', {})
+    if not me.get('ok'):
+        return {
+            'ok': False,
+            'error': str(me.get('description') or 'Telegram rejected this token'),
+        }
+    username = ((me.get('result') or {}).get('username') or '').strip()
+    hook_url = HOOK + '?' + urlencode({'t': token})
+    res = tg(
+        token,
+        'setWebhook',
+        {
+            'url': hook_url,
+            'allowed_updates': ['message', 'edited_message'],
+            'secret_token': tenant_secret(token),
+        },
+    )
+    if not res.get('ok'):
+        return {
+            'ok': False,
+            'error': str(res.get('description') or 'setWebhook failed'),
+        }
+    return {'ok': True, 'username': username}
 
 
 def env(name, default=''):
@@ -269,6 +295,25 @@ def handle(update, token_override=None):
         admin = env('TELEGRAM_ADMIN_ID')
         ok = bool(admin) and admin == user_id
         send(token, chat_id, ('chat_id=' + str(chat_id)) if ok else 'Admin only.')
+        return
+
+    if ' ' not in text and valid_token(text):
+        if text == token:
+            send(token, chat_id, 'That is my own token. Send me a different bot token.')
+            return
+        tg(token, 'deleteMessage', {'chat_id': chat_id, 'message_id': reply_to})
+        info = activate(text)
+        if info.get('ok'):
+            uname = info.get('username') or ''
+            lines = ['Your bot is live.']
+            if uname:
+                lines.append('Open: https://t.me/' + uname)
+            lines.append(
+                'Send any message to that bot and it will answer like dopieGPT.'
+            )
+            send(token, chat_id, NL.join(lines))
+        else:
+            send(token, chat_id, 'Setup failed: ' + str(info.get('error')))
         return
 
     api_key = env('TRA_API_KEY')
