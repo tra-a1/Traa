@@ -237,9 +237,14 @@ export default function KingPage() {
           {meta?.label} · ផ្ទាំងគ្រប់គ្រង admin
           {mounted ? ` · ${new Date().getFullYear()}` : ""}
         </span>
-        <Link href="/" className="hover:text-neutral-700">
-          ← ត្រឡប់ទៅ Chat
-        </Link>
+        <span className="flex items-center gap-3">
+          <Link href="/platform" className="hover:text-neutral-700">
+            DOPIE Platform ↗
+          </Link>
+          <Link href="/" className="hover:text-neutral-700">
+            ← ត្រឡប់ទៅ Chat
+          </Link>
+        </span>
       </footer>
 
       {toast && (

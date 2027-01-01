@@ -28,6 +28,9 @@ export default function LoginPage() {
             <Link href="/" className="rounded-lg bg-black px-2.5 py-1 text-xs font-medium text-white hover:bg-neutral-800">
               Back to Chat
             </Link>
+            <Link href="/platform" className="hover:text-black">
+              Platform
+            </Link>
             <Link href="/apikey" className="hover:text-black">
               Developer Platform
             </Link>
