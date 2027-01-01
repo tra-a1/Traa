@@ -81,6 +81,8 @@ OWNER_ID=123456789
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=sk-...
 OPENAI_MODEL=gpt-4o-mini
+# ផ្អាកឆ្លើយ N នាទី ពេលអ្នកឆ្លើយដោយខ្លួនឯង (0 = បិទ, default)
+MANUAL_PAUSE_MINUTES=0
 ```
 
 រត់ bot៖
@@ -102,7 +104,8 @@ python main.py
 
 1. ឱ្យមិត្តភក្តិម្នាក់ផ្ញើសារមក account របស់អ្នក (ឬប្រើគណនីមួយទៀត)
 2. bot នឹងឆ្លើយជំនួសអ្នកដោយស្វ័យប្រវត្តិ ក្នុងភាសារបស់គេ
-3. សរសេរដោយខ្លួនឯងក្នុង chat នោះ → bot **ផ្អាក ៣០ នាទី** ដោយស្វ័យប្រវត្តិ
+3. សរសេរដោយខ្លួនឯងក្នុង chat នោះ → bot ផ្អាកឆ្លើយក្នុង chat នោះ បើ `MANUAL_PAUSE_MINUTES` > 0
+   (default `0` = មិនផ្អាកស្វ័យប្រវត្តិ)។ បើចង់ផ្អាក សូមកំណត់ `MANUAL_PAUSE_MINUTES=30`
 
 ## ជំហាន ៦ — Deploy ទៅ Render
 
@@ -126,7 +129,7 @@ python main.py
 | `/on` / `/off` | បើក / បិទការឆ្លើយស្វ័យប្រវត្តិ |
 | `/prompt <text>` | កំណត់ស្ទីលឆ្លើយ (ឧ. "តបសុភាព ខ្លីៗ ជាភាសាខ្មែរ") |
 | `/prompt reset` | ត្រឡប់ទៅ prompt ដើម |
-| `/pause <chat_id> [នាទី]` | ផ្អាក bot ក្នុង chat នោះ (default 30 នាទី) |
+| `/pause <chat_id> [នាទី]` | ផ្អាក bot ក្នុង chat នោះ (default `PAUSE_MINUTES` = 30 នាទី) |
 | `/resume <chat_id>` | បន្តឆ្លើយវិញ |
 | `/clear <chat_id>` | លុបប្រវត្តិសន្ទនារបស់ chat នោះ |
 | `/id` | បង្ហាញ Telegram user id របស់អ្នក |
@@ -144,6 +147,7 @@ python main.py
 - ពិនិត្យ ២៤ ម៉ោង (`WINDOW_HOURS`, `message.date`, `last_incoming`)
 - ឆ្លើយតាមភាសាអ្នកផ្ញើ (រកអក្សរខ្មែរ U+1780–U+17FF → hint ទៅ model)
 - ប្រវត្តិសន្ទនាខ្លីៗ ក្នុង SQLite ក្នុងមួយ chat
-- អ្នកឆ្លើយដោយខ្លួនឯង → pause ៣០ នាទីស្វ័យប្រវត្តិ
+- អ្នកឆ្លើយដោយខ្លួនឯង → pause ស្វ័យប្រវត្តិ បើ `MANUAL_PAUSE_MINUTES` > 0 (default `0` = បិទ)
+- រាល់ `business_message` ដែលបាន skip ត្រូវ log ជាមួយ `reason=...`
 - Rate limit (៦/នាទី ក្នុងមួយ chat) + ចាប់ `TelegramRetryAfter` /
   `TelegramBadRequest` / កំហុស AI
