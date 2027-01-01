@@ -2,34 +2,61 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword, signSession, SESSION_COOKIE_NAME } from "@/lib/security";
 import { createLimiter, clientIp } from "@/lib/rateLimit";
+import {
+  isValidUsername,
+  normalizeEmail,
+  normalizeUsername,
+  parseUserCode,
+  formatUserCode,
+} from "@/lib/accounts";
 
 const signupLimiter = createLimiter(10, 10 * 60_000);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * Admin bootstrapping without email verification.
+ * Pick the next "D-0007" code. user_code is UNIQUE, so two signups at the same
+ * moment can compute the same value; the loser gets 23505 and the caller asks
+ * again, which is why this reads the current max every time.
+ */
+async function nextCode(): Promise<string> {
+  const supabase = getSupabase();
+  const { data } = await supabase
+    .from("tra_api_users")
+    .select("user_code")
+    .not("user_code", "is", null)
+    .limit(1000);
+  let max = 0;
+  for (const row of data || []) {
+    const n = parseUserCode((row as { user_code?: string }).user_code);
+    if (n > max) max = n;
+  }
+  return formatUserCode(max + 1);
+}
+
+/**
+ * One-shot admin bootstrap (kept from the email-based design, now keyed on
+ * username since email is no longer a login credential).
  *
- * Previously any signup whose email matched ADMIN_EMAIL became an admin — so
- * whoever registered that address first owned the panel. Now the first admin is
- * claimed exactly once through the admin_bootstrap_claim singleton:
- *   - claim row starts empty (token_hash NULL, claimed_by NULL)
- *   - an admin signs up with ADMIN_EMAIL + ADMIN_PASSWORD -> row is filled
- *   - from then on the row is taken: no further signup (not even another
- *     ADMIN_EMAIL match) can become admin
- * If the claim row is missing the database rejects the request instead of
- * silently granting admin.
+ * The first signup matching ADMIN_USERNAME (or the local part of ADMIN_EMAIL)
+ * with the configured ADMIN_PASSWORD claims the admin_bootstrap_claim row
+ * exactly once. The conditional update is the whole security check, so two
+ * concurrent signups cannot both win, and a missing claim row can never grant
+ * admin.
  */
 async function claimAdminBootstrap(
   supabase: ReturnType<typeof getSupabase>,
   userId: string,
-  email: string,
+  username: string,
   password: string
 ): Promise<{ grant: boolean; reason?: string }> {
   const bootstrapEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const configuredUsername =
+    (process.env.ADMIN_USERNAME || "").trim().toLowerCase() ||
+    (bootstrapEmail ? bootstrapEmail.split("@")[0] : "");
   const bootstrapPassword = process.env.ADMIN_PASSWORD || "";
 
-  if (!bootstrapEmail || email !== bootstrapEmail) {
+  if (!configuredUsername || username !== configuredUsername) {
     return { grant: false };
   }
   if (!bootstrapPassword) {
@@ -39,8 +66,6 @@ async function claimAdminBootstrap(
     return { grant: false, reason: "Admin bootstrap requires the configured ADMIN_PASSWORD." };
   }
 
-  // Conditional update is the whole security check: it only matches while the
-  // claim row is still unclaimed, so two concurrent signups cannot both win.
   const stamp = new Date().toISOString();
   const { data: claimed, error: updateError } = await supabase
     .from("admin_bootstrap_claim")
@@ -52,8 +77,6 @@ async function claimAdminBootstrap(
   if (updateError) {
     return { grant: false, reason: "Could not claim admin bootstrap." };
   }
-  // Zero rows matched: either the claim row is missing (bootstrap not
-  // initialised) or somebody already claimed it. Never grant in that case.
   if (!claimed || claimed.length !== 1) {
     return { grant: false, reason: "Admin account already claimed." };
   }
@@ -70,65 +93,127 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { email, name, password } = await req.json();
-    const cleanEmail = typeof email === "string" ? email.toLowerCase().trim() : "";
-    const cleanName = typeof name === "string" ? name.trim() : "";
-    const cleanPassword = typeof password === "string" ? password : "";
+    const body = await req.json();
+    const email = normalizeEmail(body.email);
+    // Username is the credential. For an older client that only sends an email,
+    // derive the username from the email's local part instead of rejecting.
+    let username = normalizeUsername(body.username);
+    if (!username && email && email.includes("@")) {
+      username = normalizeUsername(email.split("@")[0]);
+    }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const password = typeof body.password === "string" ? body.password : "";
 
-    if (!cleanEmail || !EMAIL_RE.test(cleanEmail) || !cleanName || cleanPassword.length < 6) {
+    if (!isValidUsername(username)) {
       return NextResponse.json(
-        { error: "Valid name, email, and password (min 6 chars) are required." },
+        { error: "Username must be 3-32 characters: a-z, 0-9, dot, dash or underscore." },
         { status: 400 }
       );
     }
+    if (password.length < 6) {
+      return NextResponse.json({ error: "Password must be at least 6 characters." }, { status: 400 });
+    }
+    if (email && !EMAIL_RE.test(email)) {
+      return NextResponse.json({ error: "Email address looks invalid." }, { status: 400 });
+    }
 
     const supabase = getSupabase();
-    // Never grant admin at insert time — the role is decided after the row exists.
-    const password_hash = hashPassword(cleanPassword);
 
-    const { data, error } = await supabase
+    // Is the username already taken?
+    const { data: taken } = await supabase
       .from("tra_api_users")
-      .insert({ email: cleanEmail, name: cleanName, password_hash, role: "user" })
-      .select("id, email, name, role")
-      .single();
+      .select("id")
+      .eq("username", username)
+      .maybeSingle();
+    if (taken) {
+      return NextResponse.json({ error: "Username is already taken." }, { status: 409 });
+    }
 
-    if (error || !data) {
-      // Only a unique-email violation is a 409; anything else (bad schema,
-      // unreachable database, RLS, ...) is a server error and must say so.
+    const password_hash = hashPassword(password);
+    const displayName = name || username;
+
+    interface CreatedRow {
+      id: string;
+      username: string;
+      user_code: string;
+      email: string | null;
+      name: string;
+    }
+    let created = null as CreatedRow | null;
+    let lastError = "";
+
+    // Two attempts: a user_code collision just means someone else took that
+    // number milliseconds earlier, so recompute and retry once.
+    for (let attempt = 0; attempt < 3 && !created; attempt++) {
+      const user_code = await nextCode();
+      const { data, error } = await supabase
+        .from("tra_api_users")
+        .insert({ username, user_code, email: email || null, name: displayName, password_hash, role: "user" })
+        .select("id, username, user_code, email, name")
+        .single();
+
+      if (data) {
+        created = data as unknown as CreatedRow;
+        break;
+      }
       const code = (error as { code?: string } | null)?.code;
-      const isDuplicate = code === "23505";
+      lastError = error?.message || "insert failed";
+      if (code === "23505") {
+        // username vs user_code: tell them apart so the message is useful.
+        if ((lastError || "").includes("username")) {
+          return NextResponse.json({ error: "Username is already taken." }, { status: 409 });
+        }
+        continue;
+      }
       return NextResponse.json(
-        {
-          error: isDuplicate
-            ? "Email already registered."
-            : "Could not create the account (database error).",
-        },
-        { status: isDuplicate ? 409 : 500 }
+        { error: "Could not create the account (database error)." },
+        { status: 500 }
       );
     }
 
-    let role = data.role;
+    if (!created) {
+      return NextResponse.json(
+        { error: "Could not allocate an account ID. Please try again." },
+        { status: 500 }
+      );
+    }
+
+    let role = "user";
     let bootstrapNote: string | undefined;
 
-    const claim = await claimAdminBootstrap(supabase, data.id, cleanEmail, cleanPassword);
+    const claim = await claimAdminBootstrap(supabase, created.id, username, password);
     if (claim.grant) {
-      role = "admin";
       const { error: promoteError } = await supabase
         .from("tra_api_users")
         .update({ role: "admin" })
-        .eq("id", data.id);
+        .eq("id", created.id);
       if (promoteError) {
-        // Do not hand out an admin session when the role was never persisted.
-        role = "user";
+        // Never hand out an admin session when the role was not persisted.
         bootstrapNote = "Admin promotion failed; account created as a normal user.";
+      } else {
+        role = "admin";
       }
     } else if (claim.reason) {
       bootstrapNote = claim.reason;
     }
 
-    const token = signSession({ userId: data.id, email: data.email, name: data.name, role });
+    const token = signSession({
+      userId: created.id,
+      username: created.username,
+      email: created.email || "",
+      name: created.name,
+      role,
+    });
+
     const res = NextResponse.json({
-      user: { id: data.id, email: data.email, name: data.name, role },
+      user: {
+        id: created.id,
+        username: created.username,
+        user_code: created.user_code,
+        email: created.email,
+        name: created.name,
+        role,
+      },
       ...(bootstrapNote ? { note: bootstrapNote } : {}),
     });
     res.cookies.set(SESSION_COOKIE_NAME, token, {

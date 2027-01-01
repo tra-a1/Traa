@@ -386,6 +386,47 @@ def ask_tra(prompt, api_key):
     raise RuntimeError('unexpected response from TRA API')
 
 
+def report_identity(token, telegram_id, tg_username, tg_name, chat_id, chat_type,
+                    dopie_username=None):
+    """Tell the API which Telegram account is talking to this bot.
+
+    Admin needs to see "this Telegram user is this DOPIE account", and the bot
+    is the only place the Telegram side is known. Best effort: a failure here
+    must never break the reply.
+
+    Without dopie_username it reports the Telegram identity (auto-link by
+    numeric id). With dopie_username it also links that DOPIE account.
+    Returns True only when the API accepted the call.
+    """
+    api_key = env('TRA_API_KEY')
+    if not api_key or not telegram_id:
+        return False
+    body = {
+        'telegram_id': str(telegram_id),
+        'username': tg_username or '',
+        'name': tg_name or '',
+        'chat_id': str(chat_id),
+        'chat_type': chat_type or '',
+    }
+    if dopie_username:
+        body['dopie_username'] = dopie_username
+    req = urllib.request.Request(
+        env('TRA_API_URL', MCP).rsplit('/mcp', 1)[0] + '/telegram/link',
+        data=json.dumps(body).encode(),
+        headers={
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + api_key,
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+            return bool(data.get('ok'))
+    except Exception:
+        return False
+
+
 def clip(text):
     if len(text) > MAX_LEN - 3:
         return '...' + text[-(MAX_LEN - 3):]
@@ -453,11 +494,45 @@ def handle(update, token_override=None):
 
     text = text.strip()
     reply_to = msg.get('message_id')
-    user_id = str((msg.get('from') or {}).get('id') or '')
+    sender = msg.get('from') or {}
+    user_id = str(sender.get('id') or '')
     chat = msg.get('chat') or {}
     chat_type = str(chat.get('type') or 'private').lower()
     is_group = chat_type in ('group', 'supergroup')
+
     cmd = text.split()[0].split('@')[0].lower() if text.startswith('/') else ''
+
+    tg_username = str(sender.get('username') or '')
+    tg_name = ' '.join(
+        p for p in (sender.get('first_name') or '', sender.get('last_name') or '') if p
+    ).strip()
+
+    # Admin sees which Telegram account maps to which DOPIE account. Report on
+    # every message so the mapping stays fresh (auto-link by numeric id).
+    if cmd != '/username':
+        report_identity(token, user_id, tg_username, tg_name, chat_id, chat_type)
+
+    # /username <dopie username> links this Telegram account to that DOPIE
+    # account explicitly, so admin can see both sides for the same person.
+    if cmd == '/username':
+        parts = text.split(None, 1)
+        wanted = parts[1].strip().lower() if len(parts) > 1 else ''
+        if not wanted:
+            send(token, chat_id, 'Usage: /username <your dopie username>', reply_to)
+            return
+        if report_identity(
+            token, user_id, tg_username, tg_name, chat_id, chat_type,
+            dopie_username=wanted,
+        ):
+            send(
+                token,
+                chat_id,
+                'Linked: ' + wanted + ' <-> Telegram ' + user_id,
+                reply_to,
+            )
+        else:
+            send(token, chat_id, 'Could not link. Ask admin to check.', reply_to)
+        return
 
     ai_prompt = ''
     if cmd == '/ai':

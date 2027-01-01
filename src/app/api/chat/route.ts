@@ -59,7 +59,14 @@ function estimateBytes(value: unknown): number {
 
 const chatLimiter = createLimiter(20, 60_000);
 
-type ChatSessionIdentity = { ok: true; kind: "session"; userId: string; email: string; name: string };
+type ChatSessionIdentity = {
+  ok: true;
+  kind: "session";
+  userId: string;
+  username: string;
+  email: string;
+  name: string;
+};
 type ChatKeyIdentity = { ok: true; kind: "apikey"; userId: string; keyId: string };
 type ChatIdentity = ChatSessionIdentity | ChatKeyIdentity | { ok: false; response: Response };
 
@@ -99,7 +106,14 @@ async function identify(req: NextRequest): Promise<ChatIdentity> {
 
   const session = await getSessionUser();
   if (session) {
-    return { ok: true, kind: "session", userId: session.userId, email: session.email, name: session.name };
+    return {
+      ok: true,
+      kind: "session",
+      userId: session.userId,
+      username: session.username,
+      email: session.email,
+      name: session.name,
+    };
   }
 
   return {
@@ -115,7 +129,7 @@ async function loadMemory(identity: ChatIdentity): Promise<string[]> {
     const { data } = await supabase
       .from("dopie_memories")
       .select("fact")
-      .eq("profile_name", identity.email)
+      .in("profile_name", [identity.username, identity.email].filter(Boolean))
       .order("created_at", { ascending: false })
       .limit(12);
     return (data || []).map((r: { fact?: string }) => r.fact || "").filter(Boolean);

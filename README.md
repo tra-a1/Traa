@@ -46,7 +46,24 @@ Minimal, modern, premium AI assistant built with Next.js, TypeScript, Tailwind C
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY` (server-only, never expose to browser)
 - `SESSION_SECRET`
-- `ADMIN_PASSWORD` — also used once to claim the admin account (see below)
+- `ADMIN_USERNAME` / `ADMIN_PASSWORD` — used once to claim the admin account (see below)
+
+### Accounts: username + password, with an auto ID
+
+- Signing up takes a **username** and a **password**; email is optional.
+  Username rules: 3-32 characters, `a-z 0-9 . _ -` (stored lowercase).
+- Every account is given a short public ID (`D-0001`, `D-0002`, ...) that is
+  shown under the user's name in the app and in the King panel. The UUID `id`
+  stays internal.
+- `/api/auth/login` accepts the username (an email is still accepted and mapped).
+- Memory rows (`dopie_memories.profile_name`) are keyed by username.
+
+### Telegram identity (visible to admin)
+
+When someone talks to the Telegram bot, the bot reports their Telegram ID to
+`POST /api/telegram/link` (Bearer `TRA_API_KEY`). The King panel users table
+shows the Telegram ID next to the DOPIE account. To link explicitly, the user
+sends `/username <dopie username>` in the bot's private chat.
 
 ### Security model (important)
 
@@ -54,8 +71,9 @@ Minimal, modern, premium AI assistant built with Next.js, TypeScript, Tailwind C
   (`Authorization: Bearer tra_live_...`); it is no longer an open endpoint.
 - Disabled accounts (`tra_api_users.is_active = false`) are rejected on API keys
   **and** on existing session cookies.
-- **Admin bootstrap**: the first signup that matches both `ADMIN_EMAIL` and
-  `ADMIN_PASSWORD` claims the `admin_bootstrap_claim` row and gets `role=admin`.
+- **Admin bootstrap**: the first signup that matches `ADMIN_USERNAME` (or the
+  local part of `ADMIN_EMAIL`) and `ADMIN_PASSWORD` claims the
+  `admin_bootstrap_claim` row and gets `role=admin`.
   The row is claimed exactly once — afterwards no signup can become admin, even
   with the same email. If you have not claimed it yet, do so now.
 - Rate limits: signup 10/10min, login 8/10min per IP + 5/10min per account,

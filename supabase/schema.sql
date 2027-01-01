@@ -4,9 +4,14 @@
 -- Server routes use SUPABASE_SERVICE_ROLE_KEY, which bypasses RLS.
 
 -- ---------------------------------------------------------------- API users
+-- Login is username + password (email is optional contact info only).
+-- user_code is the short, human-friendly public ID shown to the owner and to
+-- admins (King panel); id stays the internal UUID used by every FK.
 CREATE TABLE IF NOT EXISTS tra_api_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email TEXT UNIQUE NOT NULL,
+  username TEXT UNIQUE,
+  user_code TEXT UNIQUE,
+  email TEXT,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
@@ -15,6 +20,11 @@ CREATE TABLE IF NOT EXISTS tra_api_users (
 );
 ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
 ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS user_code TEXT;
+ALTER TABLE tra_api_users ALTER COLUMN email DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS tra_api_users_username_key ON tra_api_users (lower(username));
+CREATE UNIQUE INDEX IF NOT EXISTS tra_api_users_user_code_key ON tra_api_users (user_code);
 
 -- ---------------------------------------------------------------- API keys
 CREATE TABLE IF NOT EXISTS tra_api_keys (
@@ -65,6 +75,21 @@ CREATE TABLE IF NOT EXISTS tra_mcp_servers (
 ALTER TABLE tra_mcp_servers ADD COLUMN IF NOT EXISTS disabled_tools JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE tra_mcp_servers ADD COLUMN IF NOT EXISTS last_connected_at TIMESTAMPTZ;
 
+-- ---------------------------------------------------------------- telegram links
+-- Maps a Telegram account to a DOPIE account so admin sees both identities
+-- together. Display data only: it is never accepted as a login credential.
+CREATE TABLE IF NOT EXISTS telegram_links (
+  telegram_id TEXT PRIMARY KEY,
+  telegram_username TEXT,
+  telegram_name TEXT,
+  dopie_username TEXT,
+  chat_id TEXT,
+  chat_type TEXT,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS telegram_links_dopie_username ON telegram_links(dopie_username);
+
 -- ---------------------------------------------------------------- memories
 CREATE TABLE IF NOT EXISTS dopie_memories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -72,6 +97,7 @@ CREATE TABLE IF NOT EXISTS dopie_memories (
   fact TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- profile_name holds the account username (older rows may hold an email).
 
 -- ---------------------------------------------------------------- chat sessions
 -- updated_at is a millisecond epoch (bigint) so the client can write it directly.
@@ -118,6 +144,7 @@ ALTER TABLE dopie_memories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE khmer_words ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_bootstrap_claim ENABLE ROW LEVEL SECURITY;
+ALTER TABLE telegram_links ENABLE ROW LEVEL SECURITY;
 
 -- Server-only access: the anon/publishable key gets nothing, the service role
 -- key bypasses RLS. (The old "Allow all for service" policies were USING(true)

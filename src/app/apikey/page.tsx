@@ -9,10 +9,12 @@ export default function HomePage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [newCode, setNewCode] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -23,11 +25,20 @@ export default function HomePage() {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(mode === "login" ? { email, password } : { name, email, password }),
+        body: JSON.stringify(
+          mode === "login" ? { username, password } : { name, username, email, password }
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || "Authentication failed");
+        return;
+      }
+      // New accounts get an auto-generated ID (D-0007); show it once, then go in.
+      const code = data?.user?.user_code;
+      if (mode === "signup" && code) {
+        setNewCode(String(code));
+        window.setTimeout(() => router.push("/apikey/dashboard"), 1800);
         return;
       }
       router.push("/apikey/dashboard");
@@ -124,16 +135,31 @@ export default function HomePage() {
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-700">Email</label>
+              <label className="mb-1 block text-xs font-medium text-neutral-700">Username</label>
               <input
-                type="email"
+                type="text"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@tra.dev"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="sopheaktra"
+                autoComplete="username"
                 className="w-full rounded-xl border border-neutral-200 px-3.5 py-2.5 text-sm outline-none focus:border-[#D97757]"
               />
             </div>
+            {mode === "signup" && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
+                  Email <span className="text-neutral-400">(optional)</span>
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@tra.dev"
+                  className="w-full rounded-xl border border-neutral-200 px-3.5 py-2.5 text-sm outline-none focus:border-[#D97757]"
+                />
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-xs font-medium text-neutral-700">Password</label>
               <input
@@ -149,9 +175,21 @@ export default function HomePage() {
 
             {error && <p className="text-xs font-medium text-red-600">{error}</p>}
 
+            {newCode && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center">
+                <p className="text-xs font-medium text-emerald-800">គណនីបានបង្កើត! ID របស់អ្នក:</p>
+                <p className="mt-1 font-mono text-2xl font-bold tracking-wider text-emerald-900">
+                  {newCode}
+                </p>
+                <p className="mt-1 text-[11px] text-emerald-700">
+                  រក្សាទុក ID នេះ — admin ឃើញវាដូចគ្នានៅផ្ទាំងគ្រប់គ្រង។
+                </p>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || Boolean(newCode)}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D97757] py-2.5 text-sm font-semibold text-white transition hover:bg-[#c56647] disabled:opacity-60"
             >
               <span>{loading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}</span>
