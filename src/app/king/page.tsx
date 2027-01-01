@@ -8,6 +8,7 @@ import {
   Bot,
   BookOpen,
   Crown,
+  Inbox,
   Cpu,
   Database,
   Key,
@@ -56,6 +57,7 @@ type Tab =
   | "mcp"
   | "words"
   | "bots"
+  | "requests"
   | "everything";
 
 const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -67,6 +69,7 @@ const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: st
   { id: "memories", label: "Memory", icon: Database },
   { id: "mcp", label: "MCP", icon: Cpu },
   { id: "words", label: "ពាក្យខ្មែរ", icon: BookOpen },
+  { id: "requests", label: "ពាក្យសុំ", icon: Inbox },
   { id: "bots", label: "Telegram Bots", icon: Bot },
   { id: "everything", label: "អ្វីៗទាំងអស់", icon: ListChecks },
 ];
@@ -380,6 +383,7 @@ export default function KingPage() {
         {tab === "memories" && <MemoriesPanel flash={flash} />}
         {tab === "mcp" && <McpPanel flash={flash} />}
         {tab === "words" && <WordsPanel flash={flash} />}
+        {tab === "requests" && <RequestsPanel flash={flash} />}
         {tab === "bots" && <BotsPanel flash={flash} />}
         {tab === "everything" && <EverythingPanel flash={flash} />}
       </div>
@@ -1689,6 +1693,319 @@ function BotsPanel({ flash }: { flash: (m: string) => void }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+type ReqRow = {
+  id: string;
+  kind: string;
+  name: string | null;
+  contact: string | null;
+  telegram: string | null;
+  message: string;
+  status: string;
+  reply: string | null;
+  replied_at: string | null;
+  replied_by: string | null;
+  created_at: string;
+};
+
+const REQ_KIND_LABEL: Record<string, string> = {
+  request: "ទូទៅ",
+  support: "ជំនួយ",
+  bot: "bot",
+  account: "គណនី",
+  other: "ផ្សេងៗ",
+};
+
+const REQ_STATUS_LABEL: Record<string, string> = {
+  new: "ថ្មី",
+  read: "បានអាន",
+  replied: "បានឆ្លើយ",
+  closed: "បិទ",
+};
+
+function RequestsPanel({ flash }: { flash: (m: string) => void }) {
+  const [rows, setRows] = useState<ReqRow[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [filter, setFilter] = useState("all");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string>("");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/king/requests", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        flash(data?.error || "Failed to load requests");
+        return;
+      }
+      setRows(data.requests || []);
+      setCounts(data.counts || {});
+    } finally {
+      setLoading(false);
+    }
+  }, [flash]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function mark(row: ReqRow, status: string) {
+    setBusy(row.id + status);
+    try {
+      const res = await fetch("/api/king/requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: row.id, status }),
+      });
+      if (res.ok) {
+        await load();
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function sendReply(row: ReqRow) {
+    const text = (drafts[row.id] || "").trim();
+    if (text.length < 1) {
+      flash("សរសេរចម្លើយមុននឹងផ្ញើ");
+      return;
+    }
+    setBusy(row.id + "reply");
+    try {
+      const res = await fetch("/api/king/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: row.id, reply: text }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        flash(data?.error || "ផ្ញើមិនបានទេ");
+        return;
+      }
+      if (data.delivered?.ok) {
+        flash("បានឆ្លើយ ហើយបានផ្ញើទៅ Telegram ✅");
+      } else {
+        flash(
+          "បានរក្សាទុកចម្លើយ ប៉ុន្តែផ្ញើទៅ Telegram មិនបាន: " +
+            (data.delivered?.error || "មិនស្គាល់មូលហេតុ"),
+        );
+      }
+      setDrafts((d) => ({ ...d, [row.id]: "" }));
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove(row: ReqRow) {
+    if (!window.confirm("លុបពាក្យសុំនេះ?")) return;
+    setBusy(row.id + "del");
+    try {
+      const res = await fetch(`/api/king/requests?id=${encodeURIComponent(row.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        flash("បានលុប");
+        await load();
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const shown = rows.filter((r) => (filter === "all" ? true : r.status === filter));
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">ពាក្យសុំពី form (សាធារណៈ)</h2>
+            <p className="mt-1 text-xs text-neutral-500">
+              អ្នកណាក៏អាចបំពេញបានតាម{" "}
+              <a href="/request" target="_blank" rel="noreferrer" className="underline">
+                /request
+              </a>{" "}
+             ។ ចម្លើយរបស់អ្នកនឹងផ្ញើទៅគេតាម Telegram។
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 text-[11px]">
+              {["all", "new", "read", "replied", "closed"].map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setFilter(f)}
+                  className={`rounded-lg px-2 py-1 font-medium ${
+                    filter === f
+                      ? "bg-neutral-900 text-white"
+                      : "border border-neutral-200 text-neutral-600"
+                  }`}
+                >
+                  {f === "all" ? "ទាំងអស់" : REQ_STATUS_LABEL[f] || f}
+                  {f !== "all" && counts[f] ? ` (${counts[f]})` : ""}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-[11px] font-medium"
+            >
+              {loading ? "..." : "ផ្ទុកឡើងវិញ"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {shown.length === 0 && !loading && (
+        <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-8 text-center text-xs text-neutral-500">
+          មិនទាន់មានពាក្យសុំនៅឡើយទេ។ ចែករំលែកតំណ /request ឲ្យគេបំពេញ។
+        </div>
+      )}
+
+      {shown.map((row) => {
+        const open = openId === row.id;
+        const tg = row.telegram || "";
+        return (
+          <div
+            key={row.id}
+            className={`rounded-2xl border bg-white p-4 ${
+              row.status === "new" ? "border-amber-300" : "border-neutral-200"
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setOpenId(open ? null : row.id);
+                if (!open && row.status === "new") void mark(row, "read");
+              }}
+              className="flex w-full items-start justify-between gap-3 text-left"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-700">
+                    {REQ_KIND_LABEL[row.kind] || row.kind}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      row.status === "new"
+                        ? "bg-amber-100 text-amber-800"
+                        : row.status === "replied"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-neutral-100 text-neutral-600"
+                    }`}
+                  >
+                    {REQ_STATUS_LABEL[row.status] || row.status}
+                  </span>
+                  {tg ? (
+                    <span className="rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[10px] text-sky-700">
+                      TG {tg}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] text-red-600">
+                      គ្មាន Telegram
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 truncate text-sm font-medium">
+                  {row.name || "(គ្មានឈ្មោះ)"}
+                  {row.contact ? ` · ${row.contact}` : ""}
+                </p>
+                <p className="mt-0.5 line-clamp-2 text-xs text-neutral-600">{row.message}</p>
+              </div>
+              <span className="shrink-0 text-[10px] text-neutral-400">
+                {new Date(row.created_at).toLocaleString()}
+              </span>
+            </button>
+
+            {open && (
+              <div className="mt-4 space-y-3 border-t border-neutral-100 pt-4">
+                <div>
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                    ពាក្យសុំ
+                  </p>
+                  <p className="whitespace-pre-wrap rounded-xl bg-neutral-50 p-3 text-xs text-neutral-800">
+                    {row.message}
+                  </p>
+                </div>
+
+                {row.reply && (
+                  <div>
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                      ចម្លើយដែលបានផ្ញើ
+                    </p>
+                    <p className="whitespace-pre-wrap rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900">
+                      {row.reply}
+                    </p>
+                    {row.replied_at && (
+                      <p className="mt-1 text-[10px] text-neutral-400">
+                        {new Date(row.replied_at).toLocaleString()}
+                        {row.replied_by ? ` · ${row.replied_by}` : ""}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-neutral-700">
+                    សរសេរចម្លើយ → ផ្ញើទៅ Telegram
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={drafts[row.id] || ""}
+                    onChange={(e) =>
+                      setDrafts((d) => ({ ...d, [row.id]: e.target.value }))
+                    }
+                    placeholder="អ្វីដែលអ្នកចង់ឆ្លើយតបទៅគេ..."
+                    className="w-full resize-y rounded-xl border border-neutral-200 px-3 py-2 text-xs outline-none focus:border-black"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy === row.id + "reply" || !tg}
+                      onClick={() => void sendReply(row)}
+                      className="rounded-xl bg-black px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {busy === row.id + "reply" ? "កំពុងផ្ញើ..." : "ផ្ញើចម្លើយ"}
+                    </button>
+                    {row.status !== "closed" && (
+                      <button
+                        type="button"
+                        disabled={busy === row.id + "closed"}
+                        onClick={() => void mark(row, "closed")}
+                        className="rounded-xl border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700"
+                      >
+                        បិទ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy === row.id + "del"}
+                      onClick={() => void remove(row)}
+                      className="rounded-xl border border-red-200 px-3 py-2 text-xs font-medium text-red-600"
+                    >
+                      លុប
+                    </button>
+                    {!tg && (
+                      <span className="text-[11px] text-neutral-500">
+                        គ្មាន Telegram — ប្រើ {row.contact || "ទំនាក់ទំនងខាងលើ"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

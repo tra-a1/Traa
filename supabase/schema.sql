@@ -223,3 +223,34 @@ ALTER TABLE bot_invites ADD COLUMN IF NOT EXISTS uses INTEGER NOT NULL DEFAULT 0
 ALTER TABLE bot_invites ADD COLUMN IF NOT EXISTS max_uses INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE bot_invites ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow all for service" ON bot_invites;
+
+-- ---------------------------------------------------------------- requests
+-- Public form ("បំពេញពាក្យសុំ"): anyone can submit without an account; the row
+-- shows up in the King panel and admin answers it from there. If the visitor
+-- left a Telegram id or @username, admin's answer is delivered to them by the
+-- Telegram bot and the reply text is stored on the row.
+CREATE TABLE IF NOT EXISTS bot_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind TEXT NOT NULL DEFAULT 'request',
+  topic TEXT,
+  name TEXT,
+  contact TEXT,
+  telegram TEXT,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  reply TEXT,
+  replied_at TIMESTAMPTZ,
+  replied_by UUID REFERENCES tra_api_users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS topic TEXT;
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS contact TEXT;
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS telegram TEXT;
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'new';
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS reply TEXT;
+ALTER TABLE bot_requests ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS bot_requests_created ON bot_requests(created_at DESC);
+CREATE INDEX IF NOT EXISTS bot_requests_status ON bot_requests(status);
+CREATE INDEX IF NOT EXISTS bot_requests_telegram ON bot_requests(telegram);
+ALTER TABLE bot_requests ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow all for service" ON bot_requests;

@@ -95,6 +95,33 @@ or any code:
 Tables: `telegram_bots` (owner, handle, encrypted token, username, status) and
 `bot_invites` (6-char code, uses/max_uses=1, expires_at = created + 24 h, revoked).
 
+### Public request form (no account)
+
+Anyone can write to the owner without signing up: the form lives at
+`/request` (also linked from the chat attach menu), and the same text can be
+sent from inside Telegram with `/request <message>`.
+
+- `POST /api/request` — public, rate limited 6 per 10 min per IP. Stores
+  `kind`, `name`, `contact`, `telegram` (numeric id, `@username` or a
+  `t.me/...` link, normalised), `message` (3–3000 chars). Returns
+  `{ ok, id, telegram, message }`.
+- Admin sees them in the King panel → **ពាក្យសុំ**: list, filter by status
+  (`new` / `read` / `replied` / `closed`), read the message, write an answer.
+- `GET /api/king/requests` list + counts, `PATCH` `{ id, status }`,
+  `DELETE ?id=`, and `POST { id, reply }` which stores the answer and sends it
+  to the visitor's Telegram. The status only becomes `replied` when Telegram
+  actually accepted the message; the response carries
+  `{ ok, delivered: { ok, sent, error }, request }`.
+- Delivery goes app → bot webhook: `POST {TELEGRAM_BOT_BASE_URL}/api/webhook?action=send`
+  with `X-Webhook-Secret`. The webhook resolves a numeric id directly and an
+  `@username` through `GET /api/telegram/link?username=&secret=` (then
+  `getChat`), and tries `BOT_TOKEN` followed by every tenant bot token from
+  `GET /api/telegram/bot?list_tokens=1&secret=` — so replies can reach users of
+  customer bots too.
+
+Table: `bot_requests` (kind, topic, name, contact, telegram, message, status,
+reply, replied_at, replied_by, created_at).
+
 ### Security model (important)
 
 - `/api/chat` requires a signed-in session cookie **or** a TRA API key

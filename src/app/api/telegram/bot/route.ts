@@ -34,6 +34,34 @@ function authorized(req: NextRequest): boolean {
 export async function GET(req: NextRequest) {
   const listMode = req.nextUrl.searchParams.get("list") === "1";
 
+  // The webhook may ask for the tenant bot tokens so it can deliver an admin
+  // reply from the bot the visitor actually talked to. Same WEBHOOK_SECRET gate.
+  const tokenListMode = req.nextUrl.searchParams.get("list_tokens") === "1";
+  if (tokenListMode) {
+    if (!authorized(req)) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+    const supabase = getSupabase();
+    const { data, error } = await supabase
+      .from("telegram_bots")
+      .select("id, bot_username, label, bot_token_enc, status")
+      .eq("status", "active")
+      .limit(200);
+    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    const bots = ((data || []) as { id: string; bot_username: string | null; label: string | null; bot_token_enc: string }[]).map(
+      (row) => {
+        let token = "";
+        try {
+          token = decryptToken(row.bot_token_enc);
+        } catch {
+          token = "";
+        }
+        return { id: row.id, bot_username: row.bot_username, label: row.label, token };
+      }
+    );
+    return NextResponse.json({ ok: true, bots });
+  }
+
   if (listMode) {
     const auth = await requireAdmin();
     if (!auth.ok) return auth.response;

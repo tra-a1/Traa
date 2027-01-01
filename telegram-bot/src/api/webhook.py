@@ -530,6 +530,153 @@ def report_identity(token, telegram_id, tg_username, tg_name, chat_id, chat_type
         return False
 
 
+def tg_send_raw(token, chat_id, text):
+    """Send one message and report whether Telegram accepted it."""
+    res = tg(token, 'sendMessage', {'chat_id': chat_id, 'text': text[:MAX_LEN]}, timeout=10)
+    if isinstance(res, dict) and res.get('ok'):
+        return True
+    return False
+
+
+def find_chat(telegram_value, token):
+    """Turn "123456789" or "@username" into a chat id we can message.
+
+    Numeric ids are used directly. A username is resolved from the bot's own
+    chat list via getChat (works for users the bot has seen / can reach), with
+    the DOPIE telegram_links table as a second source of truth.
+    """
+    target = (telegram_value or '').strip()
+    if not target:
+        return None
+    if target.isdigit():
+        return int(target)
+    name = target[1:] if target.startswith('@') else target
+    if not name:
+        return None
+    # 1) the app knows which Telegram id corresponds to this @username
+    chat_id = link_chat_id(name, token)
+    if chat_id:
+        return chat_id
+    # 2) Telegram itself (getChat accepts @username for known chats)
+    res = tg(token, 'getChat', {'chat_id': '@' + name}, timeout=8)
+    if isinstance(res, dict) and res.get('ok'):
+        result = res.get('result') or {}
+        if result.get('id'):
+            return result.get('id')
+    return None
+
+
+def link_chat_id(username, token):
+    """Look a DOPIE telegram_links row up by @username (best effort)."""
+    api_key = env('TRA_API_KEY')
+    secret = env('WEBHOOK_SECRET')
+    if not secret:
+        return None
+    url = (
+        api_base()
+        + '/api/telegram/link?'
+        + urlencode({'username': username, 'secret': secret, 'token': token})
+    )
+    req = urllib.request.Request(url, headers={'Accept': 'application/json'}, method='GET')
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get('ok'):
+        return None
+    chat_id = data.get('chat_id') or data.get('telegram_id')
+    if isinstance(chat_id, str) and chat_id.isdigit():
+        return int(chat_id)
+    if isinstance(chat_id, int):
+        return chat_id
+    return None
+
+
+def send_request_reply(payload):
+    """POST ?action=send — admin answered a request, deliver it by Telegram.
+
+    Body: {telegram: "123"|"@user", text: "..."}
+    Tries the project's own bot first, then any tenant bot the app knows, so a
+    request coming from a tenant bot's user still gets delivered.
+    """
+    telegram = str(payload.get('telegram') or '').strip()
+    text = str(payload.get('text') or '').strip()
+    if not telegram or not text:
+        return {'ok': False, 'sent': 0, 'error': 'telegram and text are required'}
+    tokens = []
+    main = env('BOT_TOKEN')
+    if main:
+        tokens.append(main)
+    for token in tenant_tokens():
+        if token not in tokens:
+            tokens.append(token)
+    sent = 0
+    last_error = ''
+    for token in tokens:
+        chat_id = find_chat(telegram, token)
+        if chat_id is None:
+            continue
+        if tg_send_raw(token, chat_id, text):
+            sent += 1
+            break
+        last_error = 'Telegram rejected the message'
+    if sent:
+        return {'ok': True, 'sent': sent}
+    return {'ok': False, 'sent': 0, 'error': last_error or 'No Telegram chat found for ' + telegram}
+
+
+def tenant_tokens():
+    """Every tenant bot token the app has, so replies can come from any bot."""
+    secret = env('WEBHOOK_SECRET')
+    if not secret:
+        return []
+    req = urllib.request.Request(
+        api_base() + '/api/telegram/bot?' + urlencode({'list_tokens': '1', 'secret': secret}),
+        headers={'Accept': 'application/json'},
+        method='GET',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+    except Exception:
+        return []
+    tokens = []
+    for item in (data.get('bots') or []) if isinstance(data, dict) else []:
+        token = str((item or {}).get('token') or '').strip()
+        if valid_token(token):
+            tokens.append(token)
+    return tokens
+
+
+def submit_request(user_id, tg_username, tg_name, chat_id, text, kind='request'):
+    """A Telegram user filling in the same public request form.
+
+    POSTs to the app's /api/request so the row appears in the King panel with
+    the Telegram identity already attached — admin can answer from there and
+    the reply is delivered back to this chat.
+    """
+    body = {
+        'kind': kind,
+        'name': tg_name or tg_username or str(user_id),
+        'message': text,
+        'telegram': str(user_id),
+        'contact': ('@' + tg_username) if tg_username else '',
+    }
+    req = urllib.request.Request(
+        api_base() + '/api/request',
+        data=json.dumps(body).encode(),
+        headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+            return bool(data.get('ok'))
+    except Exception:
+        return False
+
+
 def clip(text):
     if len(text) > MAX_LEN - 3:
         return '...' + text[-(MAX_LEN - 3):]
@@ -729,6 +876,37 @@ def handle(update, token_override=None, tenant_handle=None):
     if cmd == '/clear':
         CONTEXT.pop(ctx_key(token, chat_id), None)
         send(token, chat_id, 'Conversation cleared.')
+        return
+    if cmd == '/request':
+        bits = text.split(None, 1)
+        wanted_text = bits[1].strip() if len(bits) > 1 else ''
+        if not wanted_text:
+            send(
+                token,
+                chat_id,
+                NL.join([
+                    'បំពេញពាក្យសុំ / Request form',
+                    '',
+                    'វាយ: /request <សរសេរអ្វីដែលអ្នកចង់សុំ>',
+                    '',
+                    'Admin នឹងឃើញពាក្យសុំរបស់អ្នក ហើយឆ្លើយតបមកអ្នកនៅទីនេះវិញ។',
+                ]),
+                reply_to,
+            )
+            return
+        ok = submit_request(user_id, tg_username, tg_name, chat_id, wanted_text)
+        if ok:
+            send(
+                token,
+                chat_id,
+                NL.join([
+                    'បានផ្ញើពាក្យសុំហើយ ✅',
+                    'Admin នឹងឆ្លើយតបមកអ្នកនៅទីនេះវិញ។',
+                ]),
+                reply_to,
+            )
+        else:
+            send(token, chat_id, 'ផ្ញើមិនបានទេ។ សូមព្យាយាមម្តេចទៀត។', reply_to)
         return
     if cmd == '/admin':
         admin = env('TELEGRAM_ADMIN_ID')
@@ -1017,6 +1195,33 @@ class handler(BaseHTTPRequestHandler):
         self.out(200, body)
 
     def do_POST(self):  # noqa: N802
+        q = parse_qs(urlparse(self.path).query)
+        action = (q.get('action') or [''])[0]
+
+        # ---- admin reply delivery: the app POSTs here, not Telegram.
+        if action == 'send':
+            secret = env('WEBHOOK_SECRET')
+            given = (
+                self.headers.get('X-Webhook-Secret')
+                or self.headers.get('X-Telegram-Bot-Api-Secret-Token')
+                or (q.get('secret') or [''])[0]
+                or ''
+            ).strip()
+            if secret and not hmac.compare_digest(given, secret):
+                self.out(401, {'ok': False, 'error': 'unauthorized'})
+                return
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(n).decode() or '{}') if n > 0 else {}
+            except Exception:
+                payload = {}
+            try:
+                result = send_request_reply(payload)
+            except Exception as e:
+                result = {'ok': False, 'sent': 0, 'error': str(e)}
+            self.out(200 if result.get('ok') else 502, result)
+            return
+
         given = (self.headers.get('X-Telegram-Bot-Api-Secret-Token') or '').strip()
         ok, expected, bot_token, tenant_handle = inbound_check(self.path, given)
         if not ok:
