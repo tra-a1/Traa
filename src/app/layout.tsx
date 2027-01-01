@@ -12,7 +12,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // Pinch-zoom is allowed on purpose: people zoom in to read small Khmer text.
+  userScalable: true,
+  maximumScale: 5,
   themeColor: "#ffffff",
 };
 

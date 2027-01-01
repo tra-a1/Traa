@@ -25,9 +25,9 @@ export function Card({
       className={`overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${className}`}
     >
       {(title || action) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 px-5 py-4">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 px-5 py-4 md:px-6 md:py-5">
           <div className="min-w-0">
-            {title && <h2 className="text-sm font-semibold tracking-tight text-neutral-900">{title}</h2>}
+            {title && <h2 className="text-sm font-semibold tracking-tight text-neutral-900 md:text-[15px]">{title}</h2>}
             {desc && <p className="mt-1 text-xs leading-relaxed text-neutral-500">{desc}</p>}
           </div>
           {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
@@ -50,7 +50,7 @@ export function PageHead({
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl">{title}</h1>
+        <h1 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl md:text-[28px]">{title}</h1>
         {desc && <p className="mt-1 max-w-2xl text-xs leading-relaxed text-neutral-500 sm:text-[13px]">{desc}</p>}
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
@@ -86,7 +86,7 @@ export function StatCard({
     <Tag
       type={onClick ? "button" : undefined}
       onClick={onClick}
-      className={`group w-full rounded-2xl border border-neutral-200/80 bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition ${
+      className={`group w-full rounded-2xl border border-neutral-200/80 bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition md:p-5 ${
         onClick ? "hover:border-neutral-300 hover:shadow-[0_2px_8px_rgba(16,24,40,0.06)]" : ""
       }`}
     >
@@ -96,7 +96,7 @@ export function StatCard({
           <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${tones[tone]}`}>{icon}</span>
         )}
       </div>
-      <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight text-neutral-900">{value}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums tracking-tight text-neutral-900 md:text-[28px]">{value}</p>
       {hint && <p className="mt-0.5 text-[11px] text-neutral-400">{hint}</p>}
     </Tag>
   );
@@ -122,7 +122,7 @@ export function Button({
   };
   const sizes: Record<string, string> = {
     sm: "px-2.5 py-1.5 text-[11px]",
-    md: "px-3.5 py-2 text-xs",
+    md: "px-3.5 py-2 text-xs md:px-4 md:py-2.5 md:text-[13px]",
   };
   return (
     <button
@@ -212,7 +212,7 @@ export function Field({
 }
 
 export const inputCx =
-  "w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-neutral-900";
+  "w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 focus:border-neutral-900 md:px-3.5 md:py-2.5 md:text-[15px]";
 
 export function Empty({ icon, title, desc }: { icon?: React.ReactNode; title: string; desc?: string }) {
   return (
