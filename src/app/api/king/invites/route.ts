@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
-import { inviteState, newInviteCode, type InviteRow } from "@/lib/telegramBots";
+import {
+  INVITE_MAX_USES,
+  INVITE_TTL_HOURS,
+  inviteState,
+  newInviteCode,
+  type InviteRow,
+} from "@/lib/telegramBots";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,9 +15,9 @@ export const dynamic = "force-dynamic";
 /**
  * Admin invite links for connecting a Telegram bot to a DOPIE account.
  *
- * Admin creates a link here (optionally limited by uses and expiry), copies it
- * and hands it to the customer: "open this, create your account, paste your
- * @BotFather token". Everything after that is the customer's own account.
+ * Fixed rules, by request: the code is 6 characters, it works ONCE, it expires
+ * after 24 hours, and it connects exactly ONE bot — as soon as a bot is
+ * attached the code is dead. Admin can still revoke/delete it early.
  */
 const BASE_URL = (process.env.TRA_PUBLIC_URL || "https://traa.cc.cd").replace(/\/+$/, "");
 
@@ -51,17 +57,17 @@ export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
-  let body: { note?: string; max_uses?: number; expires_hours?: number } = {};
+  let body: { note?: string } = {};
   try {
     body = await req.json();
   } catch {
     body = {};
   }
 
-  const maxUses = Math.min(Math.max(Number(body.max_uses ?? 1) || 1, 1), 100);
-  const hours = Math.min(Math.max(Number(body.expires_hours ?? 0) || 0, 0), 24 * 365);
+  // One use, 24 hours, one bot — not configurable.
+  const maxUses = INVITE_MAX_USES;
   const note = String(body.note || "").trim().slice(0, 120) || null;
-  const expiresAt = hours > 0 ? new Date(Date.now() + hours * 3600_000).toISOString() : null;
+  const expiresAt = new Date(Date.now() + INVITE_TTL_HOURS * 3600_000).toISOString();
 
   const supabase = getSupabase();
   // A code collision is astronomically unlikely; retry a couple of times.

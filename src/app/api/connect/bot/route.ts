@@ -7,6 +7,7 @@ import {
   encryptToken,
   findInvite,
   inviteState,
+  isInviteCode,
   isValidBotToken,
   maskToken,
   newHandle,
@@ -112,6 +113,10 @@ export async function POST(req: NextRequest) {
   const code = String(body.invite || "").trim();
   const token = String(body.token || "").trim();
   const label = String(body.label || "").trim().slice(0, 60) || null;
+
+  if (!isInviteCode(code)) {
+    return NextResponse.json({ ok: false, error: "Code must be 6 characters." }, { status: 400 });
+  }
 
   const supabase = getSupabase();
   const invite = await findInvite(supabase, code);

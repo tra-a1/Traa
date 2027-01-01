@@ -7,13 +7,16 @@ import AuthForm from "@/components/AuthForm";
 import { Bot, CheckCircle2, Copy, ExternalLink, ShieldAlert } from "lucide-react";
 
 /**
- * /connect/bot?invite=<code>
+ * /connect/bot  (optionally ?invite=<code>)
  *
- * The page an admin hands to someone: "open this, create your account, paste
- * your @BotFather token". Once connected, the customer's own bot answers with
- * DOPIE and everything it does is filed under their DOPIE account (no API key
- * and no code of their own). If they are not signed in yet, the signup form is
- * on the same page and `?next` brings them right back here.
+ * The page an admin hands to someone: enter the 6-character code admin gave
+ * you, create your DOPIE account if needed, then paste the token from
+ * @BotFather. A code is single-use: one code connects exactly one bot and
+ * expires after 24 hours. Once connected, that bot answers with DOPIE and
+ * everything it does is filed under the customer's own account.
+ *
+ * The link form (?invite=<code>) still works and pre-fills the code, so the
+ * same URL can be clicked or typed.
  */
 type InviteState = "active" | "revoked" | "expired" | "exhausted" | "unknown";
 
@@ -33,10 +36,10 @@ interface ConnectedBot {
 
 const STATE_MESSAGES: Record<InviteState, string> = {
   active: "",
-  revoked: "លីង invite នេះត្រូវបានបង្កាត់ចោល។ សូមសុំលីងថ្មីពី admin។",
-  expired: "លីង invite នេះផុតកំណត់ហើយ។ សូមសុំលីងថ្មីពី admin។",
-  exhausted: "លីង invite នេះត្រូវបានប្រើរួចហើយ។ សូមសុំលីងថ្មីពី admin។",
-  unknown: "លីង invite នេះមិនត្រឹមត្រូវទេ។",
+  revoked: "Code នេះត្រូវបានបង្កាត់ចោល។ សូមសុំ code ថ្មីពី admin។",
+  expired: "Code នេះផុតកំណត់ហើយ (២៤ ម៉ោង)។ សូមសុំ code ថ្មីពី admin។",
+  exhausted: "Code នេះត្រូវបានប្រើរួចហើយ — ភ្ជាប់បានតែ ១ bot ប៉ុណ្ណោះ។ សូមសុំ code ថ្មីពី admin។",
+  unknown: "Code នេះមិនត្រឹមត្រូវទេ។",
 };
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -60,12 +63,19 @@ function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
+const CODE_LEN = 6;
+
+function cleanCode(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, CODE_LEN);
+}
+
 function ConnectInner() {
   const searchParams = useSearchParams();
-  const invite = (searchParams?.get("invite") || "").trim();
+  const fromLink = cleanCode(searchParams?.get("invite") || "");
 
+  const [code, setCode] = useState(fromLink);
   const [check, setCheck] = useState<InviteCheck | null>(null);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [username, setUsername] = useState("");
 
@@ -75,46 +85,58 @@ function ConnectInner() {
   const [error, setError] = useState("");
   const [bot, setBot] = useState<ConnectedBot | null>(null);
 
-  const load = useCallback(async () => {
-    if (!invite) {
-      setChecking(false);
+  const checkCode = useCallback(async (value: string) => {
+    const clean = cleanCode(value);
+    setError("");
+    if (clean.length !== CODE_LEN) {
+      setCheck(null);
       return;
     }
     setChecking(true);
+    setCheck(null);
     try {
-      const [inviteRes, meRes] = await Promise.all([
-        fetch("/api/connect/invite?code=" + encodeURIComponent(invite)),
-        fetch("/api/auth/me"),
-      ]);
-      const inviteData = (await inviteRes.json().catch(() => ({}))) as InviteCheck;
+      const res = await fetch("/api/connect/invite?code=" + encodeURIComponent(clean));
+      const data = (await res.json().catch(() => ({}))) as InviteCheck;
       setCheck({
-        ok: Boolean(inviteData.ok),
-        state: (inviteData.state as InviteState) || "unknown",
-        max_uses: inviteData.max_uses,
-        expires_at: inviteData.expires_at,
+        ok: Boolean(data.ok),
+        state: (data.state as InviteState) || "unknown",
+        max_uses: data.max_uses,
+        expires_at: data.expires_at,
       });
-      if (meRes.ok) {
-        const me = await meRes.json();
-        if (me?.user?.userId) {
-          setSignedIn(true);
-          setUsername(String(me.user.username || me.user.name || ""));
-        } else {
-          setSignedIn(false);
+      if (data.ok) {
+        // Only ask who is signed in once the code is good, so a bad code never
+        // shows a signup form.
+        const meRes = await fetch("/api/auth/me");
+        if (meRes.ok) {
+          const me = await meRes.json();
+          if (me?.user?.userId) {
+            setSignedIn(true);
+            setUsername(String(me.user.username || me.user.name || ""));
+            return;
+          }
         }
-      } else {
         setSignedIn(false);
       }
     } catch {
       setCheck({ ok: false, state: "unknown" });
-      setSignedIn(false);
     } finally {
       setChecking(false);
     }
-  }, [invite]);
+  }, []);
 
+  // A link with a full code checks itself; a bare /connect/bot waits for typing.
   useEffect(() => {
-    load();
-  }, [load]);
+    if (fromLink.length === CODE_LEN) checkCode(fromLink);
+  }, [fromLink, checkCode]);
+
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault();
+    if (code.length !== CODE_LEN) {
+      setError("Code មាន ៦ ខ្ទង់។");
+      return;
+    }
+    await checkCode(code);
+  }
 
   async function connect(e: React.FormEvent) {
     e.preventDefault();
@@ -124,7 +146,7 @@ function ConnectInner() {
       const res = await fetch("/api/connect/bot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invite, token: token.trim(), label }),
+        body: JSON.stringify({ invite: code, token: token.trim(), label }),
       });
       const data = await res.json();
       if (!res.ok || !data?.ok) {
@@ -143,35 +165,69 @@ function ConnectInner() {
   if (checking) {
     return (
       <Shell>
-        <p className="py-20 text-center text-sm text-neutral-500">កំពុងពិនិត្យលីង invite...</p>
+        <p className="py-20 text-center text-sm text-neutral-500">កំពុងពិនិត្យ code...</p>
       </Shell>
     );
   }
 
-  if (!invite) {
+  const codeForm = (
+    <form onSubmit={submitCode} className="rounded-2xl border border-neutral-200 bg-white p-6">
+      <label htmlFor="code" className="mb-1.5 block text-xs font-medium text-neutral-700">
+        Code ភ្ជាប់ bot (៦ ខ្ទង់)
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="code"
+          type="text"
+          value={code}
+          onChange={(e) => setCode(cleanCode(e.target.value))}
+          maxLength={CODE_LEN}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="a7k2m9"
+          className="w-full rounded-xl border border-neutral-200 px-3.5 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] outline-none focus:border-black"
+        />
+        <button
+          type="submit"
+          disabled={checking || code.length !== CODE_LEN}
+          className="shrink-0 rounded-xl bg-black px-5 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-40"
+        >
+          {checking ? "..." : "បន្ត"}
+        </button>
+      </div>
+      <p className="mt-2 text-[11px] text-neutral-500">
+        Code ប្រើបានតែម្តង ហើយផុតកំណត់ក្នុង ២៤ ម៉ោង។ ភ្ជាប់ bot បានតែ ១ ប៉ុណ្ណោះ។
+      </p>
+    </form>
+  );
+
+  if (!check) {
     return (
       <Shell>
-        <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center">
-          <ShieldAlert className="mx-auto mb-3 h-8 w-8 text-neutral-400" />
-          <h1 className="text-lg font-bold">ត្រូវការលីង invite</h1>
+        <div className="mb-6 text-center">
+          <h1 className="text-2xl font-bold tracking-tight">ភ្ជាប់ bot Telegram របស់អ្នក</h1>
           <p className="mt-2 text-sm text-neutral-600">
-            សូមបើកលីងដែល admin ផ្តល់ឱ្យអ្នក (មាន <span className="font-mono">?invite=...</span>)។
+            បញ្ចូល code ដែល admin ផ្តល់ឱ្យ។ បន្ទាប់មកអ្នកនឹងបញ្ចូល token bot ពី @BotFather។
           </p>
         </div>
+        {codeForm}
+        {error && <p className="mt-3 text-center text-xs font-medium text-red-600">{error}</p>}
       </Shell>
     );
   }
 
-  if (!check || check.state !== "active") {
+  if (check.state !== "active") {
     return (
       <Shell>
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
+        <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
           <ShieldAlert className="mx-auto mb-3 h-8 w-8 text-red-500" />
-          <h1 className="text-lg font-bold text-red-900">លីង invite ប្រើមិនបានទេ</h1>
+          <h1 className="text-base font-bold text-red-900">Code នេះប្រើមិនបានទេ</h1>
           <p className="mt-2 text-sm text-red-800">
-            {STATE_MESSAGES[check?.state || "unknown"]}
+            {STATE_MESSAGES[check.state || "unknown"]}
           </p>
         </div>
+        {codeForm}
       </Shell>
     );
   }
@@ -185,6 +241,9 @@ function ConnectInner() {
           <p className="mt-2 text-sm text-emerald-800">
             ឥឡូវនេះ bot <strong>@{bot.bot_username || "your bot"}</strong> នឹងឆ្លើយដូច dopieGPT។
             សារទាំងអស់នឹងបង្ហាញក្នុងគណនី DOPIE របស់អ្នក។
+          </p>
+          <p className="mt-2 text-xs text-emerald-700">
+            Code <span className="font-mono font-semibold">{code}</span> ត្រូវបានប្រើហើយ — ប្រើបានតែម្តងប៉ុណ្ណោះ។
           </p>
           {bot.open && (
             <a
