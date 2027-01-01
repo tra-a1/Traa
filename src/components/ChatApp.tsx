@@ -8,6 +8,7 @@ import {
   Copy,
   FileText,
   Image as ImageIcon,
+  Inbox,
   Menu,
   Mic,
   Paperclip,
@@ -885,6 +886,16 @@ export function ChatApp() {
                 <Plug className="h-6 w-6" />
               </span>
               Connect MCP
+            </Link>
+            <Link
+              href="/request"
+              onClick={() => setAttachMenuOpen(false)}
+              className="flex w-full items-center gap-3.5 rounded-2xl p-1.5 text-[17px] font-medium text-black hover:bg-neutral-200"
+            >
+              <span className="grid h-12 w-12 place-items-center rounded-full bg-neutral-200">
+                <Inbox className="h-6 w-6" />
+              </span>
+              បំពេញពាក្យសុំ
             </Link>
           </div>
         )}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { hashApiKey } from "@/lib/security";
 import { resolveTenantBot } from "@/lib/telegramTenant";
+import { secretMatches } from "@/lib/requests";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -141,4 +142,45 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
   }
+}
+
+/**
+ * GET /api/telegram/link?username=<tg username>&secret=<WEBHOOK_SECRET>
+ *
+ * Used by the Telegram webhook to resolve "@somebody" (a visitor who typed a
+ * Telegram username on the public request form) to the numeric chat id the bot
+ * should message. Secret-gated: without it this answers 404.
+ */
+export async function GET(req: NextRequest) {
+  const expected = (process.env.WEBHOOK_SECRET || "").trim();
+  const given = (
+    req.headers.get("x-webhook-secret") || req.nextUrl.searchParams.get("secret") || ""
+  ).trim();
+  if (!expected || !secretMatches(given, expected)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
+
+  const username = (req.nextUrl.searchParams.get("username") || "").replace(/^@/, "").trim();
+  if (!username) {
+    return NextResponse.json({ ok: false, error: "Missing username" }, { status: 400 });
+  }
+
+  const supabase = getSupabase();
+  const { data } = await supabase
+    .from("telegram_links")
+    .select("telegram_id, chat_id, telegram_username")
+    .ilike("telegram_username", username)
+    .order("last_seen_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const row = data as { telegram_id?: string; chat_id?: string } | null;
+  if (!row) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
+  return NextResponse.json({
+    ok: true,
+    telegram_id: row.telegram_id || null,
+    chat_id: row.chat_id || row.telegram_id || null,
+  });
 }
