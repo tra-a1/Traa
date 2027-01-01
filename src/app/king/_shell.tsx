@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -19,6 +19,8 @@ import {
   RefreshCw,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { TraLogo } from "@/components/TraLogo";
 import { Button } from "./_ui";
@@ -167,7 +169,18 @@ export function KingShell({
   children: React.ReactNode;
 }) {
   const [drawer, setDrawer] = useState(false);
+  // Desktop zoom: people asked to be able to bring the panel closer without
+  // changing the browser's zoom level (which would shrink the sidebar too).
+  const [zoom, setZoom] = useState(1);
+  const mainRef = useRef<HTMLDivElement | null>(null);
   const meta = metadataFor(tab);
+
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    // `zoom` is supported in Chromium/Safari/Firefox; keep a CSS fallback too.
+    (el.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(zoom);
+  }, [zoom]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -182,7 +195,7 @@ export function KingShell({
   return (
     <div className="min-h-screen bg-neutral-50 text-neutral-900">
       {/* desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-neutral-200 bg-white lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-neutral-200 bg-white md:flex">
         <div className="flex items-center gap-2.5 border-b border-neutral-100 px-5 py-4">
           <TraLogo size={30} />
           <div className="min-w-0">
@@ -221,7 +234,7 @@ export function KingShell({
 
       {/* mobile drawer */}
       {drawer && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-50 md:hidden">
           <button
             type="button"
             aria-label="បិទ menu"
@@ -266,13 +279,13 @@ export function KingShell({
       )}
 
       {/* main */}
-      <div className="lg:pl-64">
+      <div className="md:pl-64">
         <header className="sticky top-0 z-30 border-b border-neutral-200/80 bg-white/85 backdrop-blur">
-          <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 md:px-8">
+          <div className="mx-auto flex max-w-[1600px] items-center gap-3 px-4 py-3 md:px-6">
             <button
               type="button"
               onClick={() => setDrawer(true)}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-neutral-200 text-neutral-600 lg:hidden"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-neutral-200 text-neutral-600 md:hidden"
               aria-label="បើក menu"
             >
               <Menu className="h-4 w-4" />
@@ -282,6 +295,40 @@ export function KingShell({
                 {meta?.label}
               </h1>
               <p className="truncate text-[11px] text-neutral-500">{meta?.desc}</p>
+            </div>
+            <div
+              className="hidden shrink-0 items-center rounded-xl border border-neutral-200 bg-neutral-50 p-0.5 sm:flex"
+              role="group"
+              aria-label="Zoom"
+            >
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.8, Math.round((z - 0.1) * 100) / 100))}
+                disabled={zoom <= 0.8}
+                className="grid h-6 w-6 place-items-center rounded-lg text-neutral-600 transition hover:bg-white disabled:opacity-40"
+                title="Zoom out"
+                aria-label="Zoom out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className="min-w-[42px] px-1 text-[11px] font-semibold tabular-nums text-neutral-700"
+                title="Reset zoom"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.1) * 100) / 100))}
+                disabled={zoom >= 1.5}
+                className="grid h-6 w-6 place-items-center rounded-lg text-neutral-600 transition hover:bg-white disabled:opacity-40"
+                title="Zoom in"
+                aria-label="Zoom in"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
             </div>
             <Link
               href="/platform"
@@ -305,7 +352,9 @@ export function KingShell({
           </div>
         </header>
 
-        <main className="mx-auto max-w-6xl px-4 py-6 md:px-8">{children}</main>
+        <main ref={mainRef} className="mx-auto max-w-[1600px] px-4 py-6 md:px-6">
+          {children}
+        </main>
       </div>
     </div>
   );

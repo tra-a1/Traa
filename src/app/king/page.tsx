@@ -137,7 +137,7 @@ export default function KingPage() {
 
         <form
           onSubmit={handleLogin}
-          className="relative w-full max-w-sm rounded-3xl border border-neutral-200/80 bg-white p-7 shadow-[0_8px_40px_rgba(16,24,40,0.06)]"
+          className="relative w-full max-w-sm rounded-3xl border border-neutral-200/80 bg-white p-7 shadow-[0_8px_40px_rgba(16,24,40,0.06)] sm:max-w-md sm:p-9"
         >
           <div className="mb-6 flex flex-col items-center text-center">
             <TraLogo size={38} />
@@ -145,14 +145,14 @@ export default function KingPage() {
               <Crown className="h-3 w-3 text-amber-400" />
               King Control
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-neutral-500">
+            <p className="mt-2 text-xs leading-relaxed text-neutral-500 md:text-[13px]">
               ផ្ទាំងគ្រប់គ្រងគ្រប់អ្វីៗ — សម្រាប់ admin ប៉ុណ្ណោះ
             </p>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3 md:space-y-4">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-neutral-700">Username</label>
+              <label className="mb-1 block text-[11px] font-medium text-neutral-700 md:text-xs">Username</label>
               <input
                 type="text"
                 value={identifier}
@@ -164,7 +164,7 @@ export default function KingPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-neutral-700">លេខសម្ងាត់</label>
+              <label className="mb-1 block text-[11px] font-medium text-neutral-700 md:text-xs">លេខសម្ងាត់</label>
               <input
                 type="password"
                 value={password}
