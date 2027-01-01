@@ -42,7 +42,7 @@ export default function DashboardPage() {
   async function loadAll() {
     const meRes = await fetch("/api/auth/me");
     if (!meRes.ok) {
-      router.push("/apikey");
+      router.push("/login?next=/apikey/dashboard");
       return;
     }
     const meData = await meRes.json();
@@ -115,6 +115,7 @@ export default function DashboardPage() {
             <Link href="/apikey/dashboard" className="text-[#D97757]">Dashboard</Link>
             <Link href="/apikey/playground" className="hover:text-black">Playground</Link>
             <Link href="/apikey/docs" className="hover:text-black">Docs</Link>
+            <Link href="/login?next=/apikey/dashboard" className="hover:text-black">Switch account</Link>
             {user?.role === "admin" && (
               <Link href="/admin" className="hover:text-black">Admin</Link>
             )}

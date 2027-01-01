@@ -650,7 +650,7 @@ export function ChatApp() {
           <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
             <span>Sign in to chat — replies need an account or an API key.</span>
             <Link
-              href="/apikey"
+              href="/login"
               className="shrink-0 rounded-full bg-black px-3 py-1 text-[11px] font-semibold text-white"
             >
               Sign in

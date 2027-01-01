@@ -15,6 +15,7 @@ import {
   Info,
   Key,
   Lock,
+  LogIn,
   Mic,
   Plug,
   Shield,
@@ -149,6 +150,7 @@ export default function SettingsPage() {
       title: "Connections & Developer",
       items: [
         { id: "mcp", label: "MCP Connections", icon: <Plug className="h-4 w-4" />, href: "/mcp" },
+        { id: "login", label: "Login page", icon: <LogIn className="h-4 w-4" />, href: "/login" },
         { id: "apikeys", label: "API Keys", icon: <Key className="h-4 w-4" />, href: "/apikey" },
         { id: "king", label: "King Control (Admin)", icon: <Crown className="h-4 w-4" />, href: "/king" },
       ],
