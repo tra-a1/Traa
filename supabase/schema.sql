@@ -1,42 +1,54 @@
--- DOPIE & TRA API Studio Supabase Schema (Safe Idempotent Migration + RLS)
--- Server routes use SUPABASE_SERVICE_ROLE_KEY (bypasses RLS safely on server).
+-- TRA / DOPIE Supabase schema.
+-- This file matches exactly what the app code queries (table + column names).
+-- Safe to re-run: everything is IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+-- Server routes use SUPABASE_SERVICE_ROLE_KEY, which bypasses RLS.
 
-CREATE TABLE IF NOT EXISTS tra_users (
+-- ---------------------------------------------------------------- API users
+CREATE TABLE IF NOT EXISTS tra_api_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
+  is_active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE tra_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
 
+-- ---------------------------------------------------------------- API keys
 CREATE TABLE IF NOT EXISTS tra_api_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES tra_users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES tra_api_users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   key_prefix TEXT NOT NULL,
   key_hash TEXT UNIQUE NOT NULL,
-  rate_limit INTEGER NOT NULL DEFAULT 60,
-  is_active BOOLEAN NOT NULL DEFAULT true,
+  status TEXT NOT NULL DEFAULT 'active',
+  rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
   last_used_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS rate_limit INTEGER NOT NULL DEFAULT 60;
-ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS rate_limit_per_min INTEGER NOT NULL DEFAULT 60;
 ALTER TABLE tra_api_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
 
+-- ---------------------------------------------------------------- API logs
 CREATE TABLE IF NOT EXISTS tra_api_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_key_id UUID NOT NULL REFERENCES tra_api_keys(id) ON DELETE CASCADE,
-  endpoint TEXT NOT NULL,
+  key_id UUID REFERENCES tra_api_keys(id) ON DELETE SET NULL,
+  user_id UUID REFERENCES tra_api_users(id) ON DELETE SET NULL,
   method TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
   status_code INTEGER NOT NULL,
-  latency_ms INTEGER NOT NULL,
-  ip_address TEXT,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE tra_api_logs ADD COLUMN IF NOT EXISTS key_id UUID REFERENCES tra_api_keys(id) ON DELETE SET NULL;
+ALTER TABLE tra_api_logs ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES tra_api_users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tra_api_logs_key_created ON tra_api_logs(key_id, created_at);
+CREATE INDEX IF NOT EXISTS tra_api_logs_user_created ON tra_api_logs(user_id, created_at);
 
+-- ---------------------------------------------------------------- MCP servers
 CREATE TABLE IF NOT EXISTS tra_mcp_servers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -44,14 +56,16 @@ CREATE TABLE IF NOT EXISTS tra_mcp_servers (
   transport TEXT NOT NULL DEFAULT 'streamable_http',
   auth_type TEXT NOT NULL DEFAULT 'none',
   auth_token TEXT,
-  status TEXT NOT NULL DEFAULT 'connected',
+  status TEXT NOT NULL DEFAULT 'disconnected',
   tools JSONB NOT NULL DEFAULT '[]'::jsonb,
   disabled_tools JSONB NOT NULL DEFAULT '[]'::jsonb,
   last_connected_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE tra_mcp_servers ADD COLUMN IF NOT EXISTS disabled_tools JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tra_mcp_servers ADD COLUMN IF NOT EXISTS last_connected_at TIMESTAMPTZ;
 
+-- ---------------------------------------------------------------- memories
 CREATE TABLE IF NOT EXISTS dopie_memories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   profile_name TEXT NOT NULL,
@@ -59,24 +73,56 @@ CREATE TABLE IF NOT EXISTS dopie_memories (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- ---------------------------------------------------------------- chat sessions
+-- updated_at is a millisecond epoch (bigint) so the client can write it directly.
 CREATE TABLE IF NOT EXISTS chat_sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL DEFAULT 'New Chat',
   model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite',
   messages JSONB NOT NULL DEFAULT '[]'::jsonb,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at BIGINT NOT NULL DEFAULT 0,
+  user_id UUID REFERENCES tra_api_users(id) ON DELETE CASCADE
 );
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite';
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS messages JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES tra_api_users(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS chat_sessions_user_updated ON chat_sessions(user_id, updated_at DESC);
 
+-- ---------------------------------------------------------------- khmer words
 CREATE TABLE IF NOT EXISTS khmer_words (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  id BIGSERIAL PRIMARY KEY,
   word TEXT UNIQUE NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-ALTER TABLE tra_users ENABLE ROW LEVEL SECURITY;
+-- ---------------------------------------------------------------- admin bootstrap
+-- One-shot admin claim: the first successful signup with ADMIN_EMAIL +
+-- ADMIN_PASSWORD fills in claimed_by, and no one can claim it again.
+CREATE TABLE IF NOT EXISTS admin_bootstrap_claim (
+  singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+  token_hash TEXT,
+  claimed_by UUID,
+  claimed_at TIMESTAMPTZ
+);
+INSERT INTO admin_bootstrap_claim (singleton) VALUES (true)
+  ON CONFLICT (singleton) DO NOTHING;
+
+-- ---------------------------------------------------------------- RLS
+ALTER TABLE tra_api_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_api_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tra_mcp_servers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dopie_memories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE khmer_words ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_bootstrap_claim ENABLE ROW LEVEL SECURITY;
+
+-- Server-only access: the anon/publishable key gets nothing, the service role
+-- key bypasses RLS. (The old "Allow all for service" policies were USING(true)
+-- FOR ALL TO public, which exposed every table to the publishable key.)
+DROP POLICY IF EXISTS "Allow all for service" ON tra_api_users;
+DROP POLICY IF EXISTS "Allow all for service" ON tra_api_keys;
+DROP POLICY IF EXISTS "Allow all for service" ON tra_api_logs;
+DROP POLICY IF EXISTS "Allow all for service" ON tra_mcp_servers;
+DROP POLICY IF EXISTS "Allow all for service" ON dopie_memories;
+DROP POLICY IF EXISTS "Allow public access to chat_sessions" ON chat_sessions;

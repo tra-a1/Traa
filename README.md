@@ -46,5 +46,20 @@ Minimal, modern, premium AI assistant built with Next.js, TypeScript, Tailwind C
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY` (server-only, never expose to browser)
 - `SESSION_SECRET`
-- `ADMIN_PASSWORD`
+- `ADMIN_PASSWORD` — also used once to claim the admin account (see below)
+
+### Security model (important)
+
+- `/api/chat` requires a signed-in session cookie **or** a TRA API key
+  (`Authorization: Bearer tra_live_...`); it is no longer an open endpoint.
+- Disabled accounts (`tra_api_users.is_active = false`) are rejected on API keys
+  **and** on existing session cookies.
+- **Admin bootstrap**: the first signup that matches both `ADMIN_EMAIL` and
+  `ADMIN_PASSWORD` claims the `admin_bootstrap_claim` row and gets `role=admin`.
+  The row is claimed exactly once — afterwards no signup can become admin, even
+  with the same email. If you have not claimed it yet, do so now.
+- Rate limits: signup 10/10min, login 8/10min per IP + 5/10min per account,
+  admin login 5/min, `/api/chat` 20/min. These are per serverless instance.
+- Database tables are server-only: the `anon`/publishable key has no read or
+  write policy on any TRA table (run `supabase/schema.sql` to apply).
 

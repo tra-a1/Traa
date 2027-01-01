@@ -22,8 +22,9 @@ export interface ChatSession {
   updatedAt: number;
 }
 
+// Mirror of src/lib/models.ts (that file is server-side; this keeps the client
+// bundle free of server code). Keep the two lists in sync.
 export const GEMINI_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "TRA Flash (3.5)" },
-  { id: "gemini-2.5-pro", label: "TRA Pro (2.5)" },
-  { id: "gemini-3.5-flash-lite", label: "TRA Fast (2.0)" },
+  { id: "gemini-3.5-flash-lite", label: "Dopie Fast" },
+  { id: "gemini-2.5-pro", label: "Dopie Pro" },
 ] as const;

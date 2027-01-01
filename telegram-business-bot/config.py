@@ -52,7 +52,7 @@ def load() -> Config:
         pass
     return Config(
         bot_token=_s("BOT_TOKEN"),
-        owner_id=_i("OWNER_ID", 0),
+        owner_id=_i("OWNER_ID", 0),  # required: no owner = every connection refused
         openai_base_url=_s("OPENAI_BASE_URL", "https://api.openai.com/v1"),
         openai_api_key=_s("OPENAI_API_KEY"),
         openai_model=_s("OPENAI_MODEL", "gpt-4o-mini"),

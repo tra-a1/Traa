@@ -44,13 +44,14 @@ last_incoming: dict[int, int] = {}
 
 # --------------------------------------------------------------------------- helpers
 def owner_id() -> int:
-    if cfg.owner_id:
-        return cfg.owner_id
-    value = store.get_setting("owner_id", "")
-    try:
-        return int(value or 0)
-    except ValueError:
-        return 0
+    """The ONLY allowed business owner.
+
+    OWNER_ID from the environment is authoritative. We deliberately do not fall
+    back to "whoever connected last": with no OWNER_ID configured there is no
+    owner at all and every business connection is refused, so a stranger can
+    never attach their Telegram Business to this bot and spend the OpenAI key.
+    """
+    return int(cfg.owner_id or 0)
 
 
 def is_owner(message: Message) -> bool:
@@ -149,6 +150,24 @@ async def refresh_connection(bot: Bot, connection_id: str):
 @biz.business_connection()
 async def on_business_connection(conn: BusinessConnection, bot: Bot) -> None:
     allowed = connection_can_reply(conn)
+    own = owner_id()
+    if not own or conn.user.id != own:
+        log.warning(
+            "REFUSED business_connection id=%s from user=%s (owner is %s) "
+            "-> not stored, not used",
+            conn.id,
+            conn.user.id,
+            own or "NOT CONFIGURED",
+        )
+        store.forget_connection(conn.id)
+        try:
+            await bot.send_message(
+                conn.user_chat_id or conn.user.id,
+                "This bot is private and cannot reply for your account.",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return
     store.save_connection(
         connection_id=conn.id,
         owner_id=conn.user.id,
@@ -223,7 +242,10 @@ async def handle_business_message(message: Message, bot: Bot, edited: bool) -> N
         if not row:
             skip("unknown_connection", conn=conn_id)
             return
-        own = int(row["owner_id"] or 0) or owner_id()
+        own = owner_id()
+        if not own or int(row["owner_id"] or 0) != own:
+            skip("not_owner_connection", conn=conn_id, owner=row["owner_id"])
+            return
 
         # Owner sent a message manually => the human answered => optionally pause.
         if sender.id == own:
@@ -528,6 +550,11 @@ async def main() -> None:
         raise SystemExit("BOT_TOKEN is empty — copy .env.example to .env first")
     if not cfg.openai_api_key:
         log.warning("OPENAI_API_KEY is empty: AI replies will fail")
+    if not cfg.owner_id:
+        raise SystemExit(
+            "OWNER_ID is empty — set it in .env (send /id to the bot and paste "
+            "your Telegram user id). Without it every business connection is refused."
+        )
 
     bot = Bot(token=cfg.bot_token)
     dp = Dispatcher()

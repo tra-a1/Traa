@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { getSupabase } from "@/lib/supabase";
 
 const SESSION_COOKIE = "tra_studio_session";
 
@@ -66,11 +67,37 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
+/**
+ * A signed cookie proves who you were at login time, not that the account is
+ * still enabled. Admins disable accounts with `is_active = false`, so every
+ * session-authenticated route re-checks that flag before trusting the token.
+ *
+ * The password-only admin session (userId "admin") has no row in tra_api_users
+ * and is intentionally exempt.
+ */
 export async function getSessionUser(): Promise<SessionPayload | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  return verifySessionToken(token);
+  const session = verifySessionToken(token);
+  if (!session) return null;
+
+  const isPasswordAdminSession = session.userId === "admin" && session.role === "admin";
+  if (!isPasswordAdminSession) {
+    try {
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from("tra_api_users")
+        .select("is_active")
+        .eq("id", session.userId)
+        .maybeSingle();
+      if (error || !data || data.is_active === false) return null;
+    } catch {
+      return null;
+    }
+  }
+
+  return session;
 }
 
 export const SESSION_COOKIE_NAME = SESSION_COOKIE;

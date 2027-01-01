@@ -1,6 +1,7 @@
 """SQLite storage: connections, settings, history, pauses, sent/processed."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -9,6 +10,9 @@ import time
 class Store:
     def __init__(self, path: str) -> None:
         self._lock = threading.Lock()
+        directory = os.path.dirname(os.path.abspath(path))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -90,6 +94,15 @@ class Store:
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (str(int(owner_id)),),
                 )
+            self._db.commit()
+
+    def forget_connection(self, connection_id: str) -> None:
+        """Drop a refused connection so it can never be used later."""
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM connections WHERE connection_id = ?",
+                (connection_id,),
+            )
             self._db.commit()
 
     def get_connection(self, connection_id: str):

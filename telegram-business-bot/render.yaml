@@ -1,10 +1,12 @@
 services:
-  # Option A — Web Service (free tier). Ping /health every 5 minutes so Render
-  # does not put the service to sleep.
+  # Option A — Web Service. A persistent disk requires a paid instance type on
+  # Render (free instances are ephemeral), so this blueprint uses `starter`
+  # when you want the database to survive redeploys. Downgrade to `free` and
+  # drop the disk block if you only need a throwaway history.
   - type: web
     name: tg-business-bot
     runtime: python
-    plan: free
+    plan: starter
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py
     healthCheckPath: /health
@@ -22,8 +24,14 @@ services:
         sync: false
       - key: OPENAI_MODEL
         value: gpt-4o-mini
+      # Rendered onto the persistent disk below, so redeploys keep history,
+      # pauses and connection state instead of starting from an empty file.
       - key: DB_PATH
-        value: /opt/render/project/src/bot.db
+        value: /var/data/bot.db
+    disk:
+      name: bot-data
+      mountPath: /var/data
+      sizeGB: 1
 
   # Option B — Background Worker (never sleeps, paid). Uncomment to use.
   # - type: worker
@@ -32,6 +40,10 @@ services:
   #   plan: starter
   #   buildCommand: pip install -r requirements.txt
   #   startCommand: python main.py
+  #   disk:
+  #     name: bot-data-worker
+  #     mountPath: /var/data
+  #     sizeGB: 1
   #   envVars:
   #     - key: BOT_TOKEN
   #       sync: false
@@ -39,3 +51,5 @@ services:
   #       sync: false
   #     - key: OPENAI_API_KEY
   #       sync: false
+  #     - key: DB_PATH
+  #       value: /var/data/bot.db

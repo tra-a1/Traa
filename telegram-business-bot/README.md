@@ -81,6 +81,7 @@ OWNER_ID=123456789
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=sk-...
 OPENAI_MODEL=gpt-4o-mini
+OWNER_ID=123456789   # ចាំបាច់! bot បដិសេធរាល់ connection ដែលមិនមែនអ្នក
 # ផ្អាកឆ្លើយ N នាទី ពេលអ្នកឆ្លើយដោយខ្លួនឯង (0 = បិទ, default)
 MANUAL_PAUSE_MINUTES=0
 ```
@@ -118,8 +119,12 @@ python main.py
    - ប្រើ **UptimeRobot / cron-job.org** ping `https://<your-app>.onrender.com/health`
      រៀងរាល់ **៥ នាទី** (ឥតគិតថ្លៃ)
    - ឬប្រើ **Background Worker** (plan `starter`) — មិនចាំបាច់ ping
-6. **SQLite លើ free tier** មិន persistent ទេ (បាត់ពេល redeploy)។
-   បើចង់រក្សាប្រវត្តិ សូមប្រើ **Render Disk** ឬប្តូរទៅ Postgres/Turso។
+6. **SQLite និង persistence** — Render **free instance មិនមាន disk ទេ**
+   (filesystem បាត់រាល់ deploy) ដូច្នេះប្រវត្តិសន្ទនា, pause និង state
+   នឹងបាត់ទៅវិញ។ `render.yaml` បានកំណត់ **plan: starter + disk 1GB
+   មោះទៅ `/var/data`** ដើម្បីរក្សាទិន្នន័យ។ បើអ្នកប្រើ free tier សូមដឹងថា
+   ទិន្នន័យនឹងបាត់ពេល redeploy (bot នៅដំណើរការធម្មតា គ្រាន់តែចាប់ផ្តើម
+   ប្រវត្តិថ្មី)។ `DB_PATH` ត្រូវជាផ្លូវក្នុង disk នោះ។
 
 ## ជំហាន ៧ — ពាក្យបញ្ជា (ក្នុង chat ជាមួយ bot)
 
@@ -148,6 +153,9 @@ python main.py
 - ឆ្លើយតាមភាសាអ្នកផ្ញើ (រកអក្សរខ្មែរ U+1780–U+17FF → hint ទៅ model)
 - ប្រវត្តិសន្ទនាខ្លីៗ ក្នុង SQLite ក្នុងមួយ chat
 - អ្នកឆ្លើយដោយខ្លួនឯង → pause ស្វ័យប្រវត្តិ បើ `MANUAL_PAUSE_MINUTES` > 0 (default `0` = បិទ)
+- **OWNER_ID ចាំបាច់** — connection ពីអ្នកផ្សេង (`conn.user.id != OWNER_ID`) ត្រូវ
+  បដិសេធ មិនរក្សាទុក ហើយ bot មិនប្រើ OpenAI key របស់អ្នកឱ្យគេទេ។ បើមិនដាក់
+  `OWNER_ID` bot មិនចាប់ផ្តើមទេ (មិនមាន "owner ដោយស្វ័យប្រវត្តិ")
 - រាល់ `business_message` ដែលបាន skip ត្រូវ log ជាមួយ `reason=...`
 - Rate limit (៦/នាទី ក្នុងមួយ chat) + ចាប់ `TelegramRetryAfter` /
   `TelegramBadRequest` / កំហុស AI

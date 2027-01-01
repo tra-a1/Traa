@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -71,8 +72,104 @@ def tenant_secret(token):
     return hashlib.sha256(token.encode()).hexdigest()[:48]
 
 
+B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+
+def _tenant_key():
+    return hashlib.sha256(
+        (env('WEBHOOK_SECRET') or 'tra-tenant-key').encode()
+    ).digest()
+
+
+def _b64e(raw):
+    out = []
+    for i in range(0, len(raw), 3):
+        block = raw[i:i + 3]
+        n = int.from_bytes(block.ljust(3, b'\x00'), 'big')
+        bits = bin(n)[2:].zfill(24)
+        chunk = bits[:24 if len(block) == 3 else 16 if len(block) == 2 else 8]
+        for j in range(0, len(chunk), 6):
+            out.append(B64_ALPHABET[int(chunk[j:j + 6], 2)])
+    return ''.join(out)
+
+
+def _b64d(text):
+    bits = ''
+    for ch in text:
+        idx = B64_ALPHABET.find(ch)
+        if idx < 0:
+            raise ValueError('bad base64url char')
+        bits += bin(idx)[2:].zfill(6)
+    raw = bytearray()
+    for i in range(0, len(bits), 8):
+        chunk = bits[i:i + 8]
+        if len(chunk) < 8:
+            break
+        raw.append(int(chunk, 2))
+    return bytes(raw)
+
+
+def _keystream(nonce, length):
+    """HMAC-SHA256 counter-mode keystream (stdlib only)."""
+    key = _tenant_key()
+    out = b''
+    counter = 0
+    while len(out) < length:
+        out += hmac.new(
+            key, nonce + counter.to_bytes(4, 'big'), hashlib.sha256
+        ).digest()
+        counter += 1
+    return out[:length]
+
+
+def tenant_id(token):
+    """Encrypted, opaque tenant handle for the webhook URL.
+
+    The raw bot token used to sit in the webhook URL (?t=<token>), so it leaked
+    into Telegram's servers, Vercel logs and every proxy log on the way. Now the
+    URL carries an HMAC-CTR encryption of the token (plus a MAC) so the token is
+    never stored or logged in cleartext, while the server can still decrypt it
+    to answer messages.
+    """
+    data = token.encode()
+    nonce = hashlib.sha256(
+        (env('WEBHOOK_SECRET') or 'tra-tenant-key').encode() + data
+    ).digest()[:8]
+    cipher = bytes(a ^ b for a, b in zip(data, _keystream(nonce, len(data))))
+    mac = hmac.new(_tenant_key(), nonce + cipher, hashlib.sha256).digest()[:12]
+    return _b64e(nonce + mac + cipher)
+
+
+def token_by_tenant_id(tid):
+    """Decrypt and verify a tenant handle produced by tenant_id()."""
+    try:
+        blob = _b64d(tid)
+    except Exception:
+        return ''
+    if len(blob) < 21:
+        return ''
+    nonce, mac, cipher = blob[:8], blob[8:20], blob[20:]
+    expect = hmac.new(_tenant_key(), nonce + cipher, hashlib.sha256).digest()[:12]
+    if not hmac.compare_digest(mac, expect):
+        return ''
+    token = bytes(a ^ b for a, b in zip(cipher, _keystream(nonce, len(cipher))))
+    try:
+        text = token.decode()
+    except Exception:
+        return ''
+    return text if valid_token(text) else ''
+
+
 def inbound_check(path, given):
     q = parse_qs(urlparse(path).query)
+    # Preferred: opaque signed tenant id. Legacy ?t=<token> is still accepted so
+    # already-installed bots keep working until they re-run /setup once.
+    tid = (q.get('id') or [''])[0].strip()
+    if tid:
+        token = token_by_tenant_id(tid)
+        if not token:
+            return (False, None)
+        return (hmac.compare_digest(given, tenant_secret(token)), token)
     tenant = (q.get('t') or [''])[0].strip()
     if tenant:
         if not valid_token(tenant):
@@ -92,7 +189,7 @@ def activate(token):
             'error': str(me.get('description') or 'Telegram rejected this token'),
         }
     username = ((me.get('result') or {}).get('username') or '').strip()
-    hook_url = HOOK + '?' + urlencode({'t': token})
+    hook_url = HOOK + '?' + urlencode({'id': tenant_id(token)})
     res = tg(
         token,
         'setWebhook',
@@ -215,6 +312,15 @@ def send_token_prompt(token, chat_id):
         'I will connect your bot and it will answer like dopieGPT.',
     ]
     tg(token, 'sendMessage', {'chat_id': chat_id, 'text': NL.join(lines)})
+
+
+def ctx_key(token, chat_id):
+    """Context is per bot AND per chat.
+
+    Keying only by chat_id meant one user chatting with two different bots
+    through the same relay saw the other bot's conversation mixed in.
+    """
+    return (hashlib.sha256(token.encode()).hexdigest()[:12], chat_id)
 
 
 def type_loop(token, chat_id, done):
@@ -377,7 +483,7 @@ def handle(update, token_override=None):
             elif cmd in ('/start', '/help'):
                 send(token, chat_id, 'Send /ai <question> to ask dopie.')
             elif cmd == '/clear':
-                CONTEXT.pop(chat_id, None)
+                CONTEXT.pop(ctx_key(token, chat_id), None)
                 send(token, chat_id, 'Conversation cleared.')
             elif cmd == '/id':
                 send(token, chat_id, 'Your Telegram user id: ' + user_id)
@@ -411,7 +517,7 @@ def handle(update, token_override=None):
         )
         return
     if cmd == '/clear':
-        CONTEXT.pop(chat_id, None)
+        CONTEXT.pop(ctx_key(token, chat_id), None)
         send(token, chat_id, 'Conversation cleared.')
         return
     if cmd == '/admin':
@@ -469,9 +575,10 @@ def handle(update, token_override=None):
         send(token, chat_id, 'TRA API key is not configured on the bot.', reply_to)
         return
 
-    if len(CONTEXT) > 200 and chat_id not in CONTEXT:
+    key = ctx_key(token, chat_id)
+    if len(CONTEXT) > 200 and key not in CONTEXT:
         CONTEXT.clear()
-    history = CONTEXT.setdefault(chat_id, [])
+    history = CONTEXT.setdefault(key, [])
     seen = [
         {'role': m['role'], 'content': m['content'][-HISTORY_CHARS:]}
         for m in history
@@ -602,7 +709,7 @@ class handler(BaseHTTPRequestHandler):
                 hook_t,
                 'setWebhook',
                 {
-                    'url': HOOK + '?' + urlencode({'t': hook_t}),
+                    'url': HOOK + '?' + urlencode({'id': tenant_id(hook_t)}),
                     'allowed_updates': [
                         'message',
                         'edited_message',
@@ -647,10 +754,12 @@ class handler(BaseHTTPRequestHandler):
                 'primary': 'chat_stream',
                 'fallback': 'mcp',
             }
-        check_token = (q.get('t') or [''])[0].strip()
-        if check_token and valid_token(check_token):
-            token = check_token
-            body['tenant'] = check_token.split(':')[0] + ':****'
+        check_id = (q.get('id') or [''])[0].strip()
+        if check_id:
+            tid_token = token_by_tenant_id(check_id)
+            if tid_token:
+                token = tid_token
+                body['tenant'] = tid_token.split(':')[0] + ':****'
         if token:
             info = tg(token, 'getWebhookInfo', {}, timeout=8)
             r = info.get('result') or {}

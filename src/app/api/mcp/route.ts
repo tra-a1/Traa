@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateAndLog } from "@/lib/apiAuth";
 import { getSupabase } from "@/lib/supabase";
 import { getGeminiApiKeys, SYSTEM_INSTRUCTION } from "@/lib/gemini";
-
-const TRA_MODELS = [
-  { id: "gemini-3.5-flash-lite", name: "Dopie Fast" },
-  { id: "gemini-3.5-flash-lite", name: "Dopie Pro" },
-];
+import { TRA_MODELS } from "@/lib/models";
 
 const MCP_TOOLS = [
   {
@@ -58,6 +54,7 @@ async function callTraAi(prompt: string): Promise<{ text: string; geminiMs: numb
   const startIdx = keyStartIndex % keys.length;
   keyStartIndex = (keyStartIndex + 1) % keys.length;
   const geminiStart = Date.now();
+  let lastDetail = "";
 
   for (let offset = 0; offset < keys.length; offset++) {
     const idx = (startIdx + offset) % keys.length;
@@ -83,26 +80,44 @@ async function callTraAi(prompt: string): Promise<{ text: string; geminiMs: numb
         }
       );
 
+      const raw = await res.text();
       if (res.ok) {
-        const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        let data: unknown = null;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          lastDetail = "Gemini returned a non-JSON body";
+          continue;
+        }
+        const rawText = (data as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        })?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (rawText) {
           const text = rawText.replace(/[\u0E00-\u0E7F]+/g, "");
           return { text, geminiMs: Date.now() - geminiStart };
         }
-      } else {
-        console.warn(`[MCP] Gemini key #${idx + 1} failed with status=${res.status}`);
-        if (res.status === 429 || res.status === 403 || res.status >= 500) {
-          continue;
-        }
+        lastDetail = "Gemini returned an empty candidate";
+        continue;
       }
+
+      // Surface what Gemini actually said instead of flattening it to "failed".
+      let detail = `HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(raw) as { error?: { message?: string } };
+        if (parsed?.error?.message) detail += `: ${parsed.error.message.slice(0, 300)}`;
+      } catch {
+        if (raw) detail += `: ${raw.slice(0, 300)}`;
+      }
+      lastDetail = detail;
+      console.warn(`[MCP] Gemini key #${idx + 1} failed with ${detail}`);
     } catch (err) {
       const isTimeout = err instanceof Error && err.name === "TimeoutError";
-      console.warn(`[MCP] Gemini key #${idx + 1} ${isTimeout ? "timed out" : "fetch error"}`);
+      lastDetail = isTimeout ? "Gemini request timed out" : err instanceof Error ? err.message : "fetch error";
+      console.warn(`[MCP] Gemini key #${idx + 1} ${lastDetail}`);
       continue;
     }
   }
-  throw new Error("All AI backend keys failed");
+  throw new Error(lastDetail || "All AI backend keys failed");
 }
 
 export async function POST(req: NextRequest) {
@@ -112,6 +127,14 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { id = null, method, params } = body || {};
+
+    // JSON-RPC notifications (notifications/initialized, notifications/cancelled, ...)
+    // carry no id and must not be answered with a result or an error.
+    const isNotification = id === null || id === undefined;
+    if (isNotification && typeof method === "string" && method.startsWith("notifications/")) {
+      auth.logSuccess(202);
+      return new NextResponse(null, { status: 202 });
+    }
 
     if (method === "initialize") {
       await auth.logSuccess(200);
@@ -158,7 +181,22 @@ export async function POST(req: NextRequest) {
             error: { code: -32602, message: "Missing message or prompt" },
           });
         }
-        const { text: reply, geminiMs } = await callTraAi(input);
+        let reply: string;
+        let geminiMs: number;
+        try {
+          const out = await callTraAi(input);
+          reply = out.text;
+          geminiMs = out.geminiMs;
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : "AI backend failed";
+          auth.logSuccess(502);
+          console.warn(`[MCP] ${toolName} failed: ${detail}`);
+          return NextResponse.json({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message: `AI backend error: ${detail}` },
+          });
+        }
         auth.logSuccess(200);
         console.log(`[MCP] ${toolName} authMs=${auth.authMs} geminiMs=${geminiMs}`);
         return NextResponse.json({
@@ -219,10 +257,17 @@ export async function POST(req: NextRequest) {
       id,
       error: { code: -32601, message: `Method not found: ${method}` },
     });
-  } catch {
+  } catch (err) {
+    const isJsonError = err instanceof SyntaxError;
     return NextResponse.json(
-      { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
-      { status: 400 }
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: isJsonError
+          ? { code: -32700, message: "Parse error" }
+          : { code: -32603, message: err instanceof Error ? err.message : "Internal error" },
+      },
+      { status: isJsonError ? 400 : 500 }
     );
   }
 }
