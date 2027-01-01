@@ -56,18 +56,32 @@ export async function POST(req: NextRequest) {
     if (requested) {
       // Explicit link: the account must exist. Never auto-link by username —
       // anyone could claim someone else's account in a chat.
-      const { data: account } = await supabase
+      //
+      // Accept three spellings, all unambiguous: username, the 8-char ID
+      // (7k3m9x2p) or a legacy D-0001 code. An ID only maps when it is unique
+      // (user_code is UNIQUE), so this cannot be abused to link someone else.
+      const { data: byUsername } = await supabase
         .from("tra_api_users")
         .select("username")
         .eq("username", requested)
         .maybeSingle();
+      let account = byUsername as { username: string } | null;
+
+      if (!account) {
+        const { data: byCode } = await supabase
+          .from("tra_api_users")
+          .select("username")
+          .eq("user_code", requested)
+          .maybeSingle();
+        account = byCode as { username: string } | null;
+      }
       if (!account) {
         return NextResponse.json(
-          { ok: false, error: "No DOPIE account with that username" },
+          { ok: false, error: "No DOPIE account with that username or ID" },
           { status: 404 }
         );
       }
-      dopieUsername = (account as { username: string }).username;
+      dopieUsername = account.username;
     } else {
       const { data: existing } = await supabase
         .from("telegram_links")

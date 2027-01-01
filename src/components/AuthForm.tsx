@@ -11,7 +11,7 @@ import { ArrowRight, LogIn, UserPlus } from "lucide-react";
  * developer platform), so the two can never drift apart in behaviour.
  *
  * - Credential is username + password; email is optional on signup.
- * - A brand-new account gets an auto-generated ID (D-0007); we show it once
+ * - A brand-new account gets an auto-generated 8-char ID (e.g. 7k3m9x2p); we show it once
  *   before sending the user into the dashboard.
  * - `next` (a same-origin path only) is honoured so a user who was sent to
  *   /login from another page lands back where they came from.
@@ -77,7 +77,7 @@ export default function AuthForm({
         setError(data.error || "Authentication failed");
         return;
       }
-      // New accounts get an auto-generated ID (D-0007); show it once, then go in.
+      // New accounts get an auto-generated 8-char ID; show it once, then go in.
       const code = data?.user?.user_code;
       if (mode === "signup" && code) {
         setNewCode(String(code));

@@ -8,7 +8,7 @@ export async function GET() {
     return NextResponse.json({ user: null }, { status: 401 });
   }
 
-  // user_code is the friendly ID ("D-0001"). It lives in the row, not in the
+  // user_code is the mixed 8-char public ID ("7k3m9x2p"). It lives in the row, not in the
   // signed cookie, so read it fresh; a missing row is not fatal.
   let userCode: string | null = null;
   if (user.userId !== "admin") {

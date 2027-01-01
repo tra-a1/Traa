@@ -5,8 +5,9 @@
 
 -- ---------------------------------------------------------------- API users
 -- Login is username + password (email is optional contact info only).
--- user_code is the short, human-friendly public ID shown to the owner and to
--- admins (King panel); id stays the internal UUID used by every FK.
+-- user_code is the 8-character mixed public ID (e.g. 7k3m9x2p) shown to the
+-- owner and to admins (King panel); id stays the internal UUID used by every FK.
+-- Older rows may still hold the legacy D-0001 counter form, which is also fine.
 CREATE TABLE IF NOT EXISTS tra_api_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   username TEXT UNIQUE,
@@ -25,6 +26,27 @@ ALTER TABLE tra_api_users ADD COLUMN IF NOT EXISTS user_code TEXT;
 ALTER TABLE tra_api_users ALTER COLUMN email DROP NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS tra_api_users_username_key ON tra_api_users (lower(username));
 CREATE UNIQUE INDEX IF NOT EXISTS tra_api_users_user_code_key ON tra_api_users (user_code);
+
+-- 8-character mixed ID generator (letters + digits, at least one of each).
+-- Kept in SQL so an operator can backfill rows without the app running.
+CREATE OR REPLACE FUNCTION tra_make_user_code() RETURNS TEXT AS $$
+DECLARE
+  letters TEXT := 'abcdefghijkmnpqrstuvwxyz';
+  digits  TEXT := '23456789';
+  alphabet TEXT := 'abcdefghijkmnpqrstuvwxyz23456789';
+  out TEXT := '';
+  i INT;
+BEGIN
+  out := substr(letters, 1 + floor(random() * length(letters))::int, 1)
+      || substr(digits,  1 + floor(random() * length(digits))::int, 1);
+  FOR i IN 3..8 LOOP
+    out := out || substr(alphabet, 1 + floor(random() * length(alphabet))::int, 1);
+  END LOOP;
+  -- shuffle so the guaranteed letter/digit are not always first
+  RETURN (SELECT string_agg(ch, '' ORDER BY random()) FROM regexp_split_to_table(out, '') AS ch);
+END;
+$$ LANGUAGE plpgsql VOLATILE;
+
 
 -- ---------------------------------------------------------------- API keys
 CREATE TABLE IF NOT EXISTS tra_api_keys (
