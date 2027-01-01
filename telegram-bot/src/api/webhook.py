@@ -85,7 +85,7 @@ def _b64e(raw):
     out = []
     for i in range(0, len(raw), 3):
         block = raw[i:i + 3]
-        n = int.from_bytes(block.ljust(3, b'\x00'), 'big')
+        n = int.from_bytes(block.ljust(3, bytes(1)), 'big')
         bits = bin(n)[2:].zfill(24)
         chunk = bits[:24 if len(block) == 3 else 16 if len(block) == 2 else 8]
         for j in range(0, len(chunk), 6):
