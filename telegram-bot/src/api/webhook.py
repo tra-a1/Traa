@@ -394,10 +394,15 @@ def clip(text):
 
 def stream_chat(messages, on_partial):
     payload = {'messages': messages, 'model': CHAT_MODEL}
+    headers = {'Content-Type': 'application/json'}
+    # /api/chat is not open: it needs a signed-in session or an API key.
+    api_key = env('TRA_API_KEY')
+    if api_key:
+        headers['Authorization'] = 'Bearer ' + api_key
     req = urllib.request.Request(
         env('TRA_CHAT_URL', CHAT),
         data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json'},
+        headers=headers,
         method='POST',
     )
     dec = codecs.getincrementaldecoder('utf-8')('replace')
