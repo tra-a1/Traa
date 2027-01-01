@@ -67,6 +67,11 @@ nano .env
 
 > 💡 បើ `pydantic-core` បរាជ័យ (ត្រូវការ Rust) សូមប្រាកដថា
 > `pkg install rust binutils` បានដំឡើងរួច រួចរត់ `pip install -r requirements.txt` ម្តងទៀត។
+>
+> ⚠️ **សំខាន់៖** `requirements.txt` កំណត់ `aiogram>=3.20,<3.33` ព្រោះ
+> aiogram 3.33 ឡើងទៅមានបញ្ហា `TypeError: unhashable type: 'FailFast'`
+> លើ Python 3.11 (រួមទាំង Termux)។ បើអ្នកប្រើ Python 3.12+ ក៏អាចប្រើបានដែរ
+> ជាមួយ `<3.33`។
 
 បញ្ចូលក្នុង `.env`៖
 
