@@ -23,17 +23,6 @@ interface LogRow {
   created_at: string;
 }
 
-interface BotRow {
-  id: string;
-  handle: string;
-  bot_username: string | null;
-  label: string | null;
-  status: string;
-  bot_token_masked?: string;
-  created_at: string;
-  last_seen_at: string | null;
-}
-
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<{
@@ -47,7 +36,6 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<LogRow[]>([]);
   const [stats, setStats] = useState({ total: 0, success: 0, failed: 0 });
   const [newKeyName, setNewKeyName] = useState("");
-  const [bots, setBots] = useState<BotRow[]>([]);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -60,15 +48,10 @@ export default function DashboardPage() {
     const meData = await meRes.json();
     setUser(meData.user);
 
-    const [keysRes, usageRes, botsRes] = await Promise.all([
+    const [keysRes, usageRes] = await Promise.all([
       fetch("/api/keys"),
       fetch("/api/usage"),
-      fetch("/api/connect/bot"),
     ]);
-    if (botsRes.ok) {
-      const bd = await botsRes.json();
-      setBots(bd.bots || []);
-    }
     if (keysRes.ok) {
       const kd = await keysRes.json();
       setKeys(kd.keys || []);
@@ -116,16 +99,6 @@ export default function DashboardPage() {
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/apikey");
-  }
-
-  async function disconnectBot(handle: string) {
-    if (!window.confirm("ផ្តាច់ bot នេះ? វានឹងឈប់ឆ្លើយតប។")) return;
-    const res = await fetch("/api/connect/bot?handle=" + encodeURIComponent(handle), {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      setBots((prev) => prev.map((b) => (b.handle === handle ? { ...b, status: "disconnected" } : b)));
-    }
   }
 
   const successRate = stats.total > 0 ? Math.round((stats.success / stats.total) * 100) : 100;
@@ -298,53 +271,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* My Telegram bots */}
-        <section className="rounded-2xl border border-neutral-200 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold">My Telegram bots</h2>
-              <p className="text-xs text-neutral-500">
-                Bot ដែលភ្ជាប់តាមលីង invite របស់ admin — ឆ្លើយដោយខួរក្បាល DOPIE ហើយសារទាំងអស់នៅក្នុងគណនីអ្នក។
-              </p>
-            </div>
-          </div>
-          {bots.length === 0 ? (
-            <p className="text-xs text-neutral-500">
-              មិនមាន bot ភ្ជាប់ទេ។ បើ admin ផ្តល់លីង invite មកអ្នក បើកវាដើម្បីភ្ជាប់ bot របស់អ្នក។
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {bots.map((b) => (
-                <div
-                  key={b.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold">
-                      {b.bot_username ? "@" + b.bot_username : b.label || "Telegram bot"}
-                    </p>
-                    <p className="mt-0.5 font-mono text-[11px] text-neutral-500">
-                      {b.bot_token_masked || ""} · {b.status}
-                      {b.last_seen_at ? " · " + new Date(b.last_seen_at).toLocaleString() : ""}
-                    </p>
-                  </div>
-                  {b.status === "active" && (
-                    <button
-                      type="button"
-                      onClick={() => disconnectBot(b.handle)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50"
-                    >
-                      <ShieldAlert className="h-3 w-3" />
-                      <span>ផ្តាច់</span>
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* TRA Cloud AI MCP Connection */}
+                {/* TRA Cloud AI MCP Connection */}
         <section className="rounded-2xl border border-neutral-200 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

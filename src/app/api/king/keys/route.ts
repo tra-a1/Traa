@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
+import { generateApiKey } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,8 +46,23 @@ export async function PATCH(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   try {
-    const { id, status, rate_limit_per_min } = await req.json();
+    const { id, status, rate_limit_per_min, action } = await req.json();
     if (!id) return NextResponse.json({ error: "Missing key id" }, { status: 400 });
+
+    // Regenerate: a brand new secret for the same key row. The old secret stops
+    // working immediately because only the hash is stored and it is replaced.
+    if (action === "regenerate") {
+      const supabase = getSupabase();
+      const { rawKey, prefix, hash } = generateApiKey();
+      const { data, error } = await supabase
+        .from("tra_api_keys")
+        .update({ key_prefix: prefix, key_hash: hash, status: "active" })
+        .eq("id", id)
+        .select("id, name, key_prefix, status, rate_limit_per_min, created_at, user_id")
+        .single();
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ key: data, rawKey });
+    }
 
     const update: Record<string, unknown> = {};
     if (status === "active" || status === "revoked") update.status = status;

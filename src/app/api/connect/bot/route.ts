@@ -54,13 +54,18 @@ async function telegram(token: string, method: string, payload: Record<string, u
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  // Connected bots are admin-only: regular accounts never see bot lists or
+  // tokens (admin manages bots from the King panel).
+  if (user.role !== "admin") {
+    return NextResponse.json({ ok: false, error: "Forbidden: admin only" }, { status: 403 });
+  }
 
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from("telegram_bots")
     .select("id, owner_id, handle, token_hash, bot_token_enc, bot_id, bot_username, label, status, created_at, last_seen_at")
-    .eq("owner_id", user.userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(200);
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
 
   return NextResponse.json({
@@ -237,6 +242,10 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  // Disconnecting a bot is admin-only (King panel → Telegram Bots).
+  if (user.role !== "admin") {
+    return NextResponse.json({ ok: false, error: "Forbidden: admin only" }, { status: 403 });
+  }
 
   const handle = (req.nextUrl.searchParams.get("handle") || "").trim();
   if (!handle) return NextResponse.json({ ok: false, error: "Missing handle" }, { status: 400 });
@@ -248,7 +257,7 @@ export async function DELETE(req: NextRequest) {
     .eq("handle", handle)
     .maybeSingle();
   const row = data as { id: string; owner_id: string | null; bot_token_enc: string } | null;
-  if (!row || row.owner_id !== user.userId) {
+  if (!row) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
