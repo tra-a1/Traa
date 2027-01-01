@@ -329,6 +329,25 @@ def type_loop(token, chat_id, done):
         done.wait(4.0)
 
 
+
+def http_open(req, timeout):
+    """urlopen that turns an HTTP error into a readable message.
+
+    urllib raises HTTPError for 4xx/5xx and the body is only readable from the
+    exception; without this a 403 shows up as bare "HTTP Error 403: Forbidden"
+    and we cannot tell "invalid TRA_API_KEY" (our JSON) from a platform block.
+    """
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode('utf-8', 'replace')
+        except Exception:
+            body = ''
+        detail = body.strip()[:200]
+        raise RuntimeError('HTTP ' + str(e.code) + ': ' + (detail or e.reason)) from None
+
+
 def ask_tra(prompt, api_key):
     body = {
         'jsonrpc': '2.0',
@@ -346,7 +365,7 @@ def ask_tra(prompt, api_key):
         },
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+    with http_open(req, ASK_TIMEOUT) as r:
         raw = r.read().decode('utf-8', 'replace')
 
     data = None
@@ -447,7 +466,7 @@ def stream_chat(messages, on_partial):
         method='POST',
     )
     dec = codecs.getincrementaldecoder('utf-8')('replace')
-    with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
+    with http_open(req, ASK_TIMEOUT) as r:
         status = getattr(r, 'status', 200)
         if status != 200:
             raw = r.read().decode('utf-8', 'replace')
@@ -781,6 +800,10 @@ class handler(BaseHTTPRequestHandler):
             'service': 'tra-telegram-bot',
             'bot_token': bool(token),
             'tra_api_key': bool(env('TRA_API_KEY')),
+            'tra_api_key_prefix': env('TRA_API_KEY')[:14],
+            'tra_api_key_sha12': hashlib.sha256(
+                env('TRA_API_KEY').encode()
+            ).hexdigest()[:12],
             'webhook_url': HOOK,
         }
         hook_t = (q.get('t') or [''])[0].strip()
