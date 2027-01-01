@@ -37,6 +37,9 @@ export function hashApiKey(rawKey: string): string {
 
 export interface SessionPayload {
   userId: string;
+  /** Login identity — what the owner typed to sign in. */
+  username: string;
+  /** Optional contact email; no longer a login credential. */
   email: string;
   name: string;
   role: string;
@@ -61,6 +64,12 @@ export function verifySessionToken(token: string): SessionPayload | null {
   try {
     const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SessionPayload;
     if (parsed.exp < Date.now()) return null;
+    // Cookies issued before usernames existed have no username field; fall back
+    // to the email local part so old sessions stay valid instead of bouncing.
+    if (!parsed.username) {
+      parsed.username = parsed.email ? parsed.email.split("@")[0] : "";
+    }
+    if (!parsed.email) parsed.email = "";
     return parsed;
   } catch {
     return null;

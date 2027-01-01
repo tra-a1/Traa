@@ -24,9 +24,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid admin password" }, { status: 401 });
     }
 
+    const adminEmail = process.env.ADMIN_EMAIL || "admin@tra.dev";
     const token = signSession({
       userId: "admin",
-      email: process.env.ADMIN_EMAIL || "admin@tra.dev",
+      username: process.env.ADMIN_USERNAME || adminEmail.split("@")[0] || "admin",
+      email: adminEmail,
       name: "Admin",
       role: "admin",
     });

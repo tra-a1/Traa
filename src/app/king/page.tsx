@@ -155,7 +155,7 @@ export default function KingPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ username: email, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -209,10 +209,10 @@ export default function KingPage() {
 
           <div className="space-y-3">
             <input
-              type="email"
+              type="text"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@gmail.com"
+              placeholder="username"
               autoComplete="username"
               className="w-full rounded-xl border border-neutral-300 px-3.5 py-2.5 text-sm outline-none focus:border-black"
               autoFocus
@@ -400,20 +400,29 @@ function useJsonFetch<T>(url: string, key: string, deps: unknown[] = []) {
   return { data, loading, reload: load, setData };
 }
 
+interface TelegramLinkRow {
+  telegram_id: string;
+  telegram_username: string | null;
+  last_seen_at: string;
+}
+
 interface UserRow {
   id: string;
-  email: string;
+  username: string | null;
+  user_code: string | null;
+  email: string | null;
   name: string;
   role: string;
   is_active: boolean;
   created_at: string;
   key_count: number;
+  telegram_links?: TelegramLinkRow[];
 }
 
 function UsersPanel({ flash }: { flash: (m: string) => void }) {
   const { data, loading, reload, setData } = useJsonFetch<UserRow[]>("/api/king/users", "users");
   const users = data || [];
-  const [newUser, setNewUser] = useState({ name: "", email: "", password: "", role: "user" });
+  const [newUser, setNewUser] = useState({ name: "", username: "", email: "", password: "", role: "user" });
   const [creating, setCreating] = useState(false);
 
   async function createUser(e: React.FormEvent) {
@@ -427,7 +436,7 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
       });
       const d = await res.json();
       if (!res.ok) return flash(d.error || "បង្កើតបរាជ័យ");
-      setNewUser({ name: "", email: "", password: "", role: "user" });
+      setNewUser({ name: "", username: "", email: "", password: "", role: "user" });
       flash("បង្កើតអ្នកប្រើរួចរាល់");
       await reload();
     } finally {
@@ -450,7 +459,7 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
   }
 
   async function removeUser(u: UserRow) {
-    if (!window.confirm(`លុប ${u.email}?`)) return;
+    if (!window.confirm(`លុប ${u.username || u.email || u.id}?`)) return;
     const res = await fetch(`/api/king/users?id=${encodeURIComponent(u.id)}`, { method: "DELETE" });
     const d = await res.json();
     if (!res.ok) return flash(d.error || "លុបបរាជ័យ");
@@ -462,7 +471,7 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
     <div className="space-y-5">
       <form onSubmit={createUser} className="rounded-2xl border border-neutral-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold">បង្កើតអ្នកប្រើថ្មី</h2>
-        <div className="grid gap-2 sm:grid-cols-4">
+        <div className="grid gap-2 sm:grid-cols-5">
           <input
             value={newUser.name}
             onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
@@ -470,9 +479,15 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
             className="rounded-xl border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-black"
           />
           <input
+            value={newUser.username}
+            onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+            placeholder="username (a-z0-9._-)"
+            className="rounded-xl border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-black"
+          />
+          <input
             value={newUser.email}
             onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-            placeholder="email@example.com"
+            placeholder="email (optional)"
             type="email"
             className="rounded-xl border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-black"
           />
@@ -514,8 +529,9 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
             <table className="w-full text-left text-sm">
               <thead className="bg-neutral-50 text-[11px] uppercase tracking-wide text-neutral-500">
                 <tr>
-                  <th className="px-5 py-2.5 font-medium">ឈ្មោះ</th>
-                  <th className="px-5 py-2.5 font-medium">Email</th>
+                  <th className="px-5 py-2.5 font-medium">ឈ្មោះ / ID</th>
+                  <th className="px-5 py-2.5 font-medium">Username</th>
+                  <th className="px-5 py-2.5 font-medium">Telegram</th>
                   <th className="px-5 py-2.5 font-medium">Role</th>
                   <th className="px-5 py-2.5 font-medium">សកម្ម</th>
                   <th className="px-5 py-2.5 font-medium">Keys</th>
@@ -525,8 +541,29 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
               <tbody className="divide-y divide-neutral-100">
                 {users.map((u) => (
                   <tr key={u.id} className="hover:bg-neutral-50">
-                    <td className="px-5 py-2.5 font-medium">{u.name}</td>
-                    <td className="px-5 py-2.5 text-neutral-600">{u.email}</td>
+                    <td className="px-5 py-2.5">
+                      <div className="font-medium">{u.name}</div>
+                      <div className="font-mono text-[11px] font-semibold text-neutral-500">
+                        {u.user_code || "—"}
+                      </div>
+                    </td>
+                    <td className="px-5 py-2.5 font-mono text-xs text-neutral-600">
+                      {u.username || "—"}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-neutral-600">
+                      {(u.telegram_links || []).length === 0 ? (
+                        <span className="text-neutral-300">—</span>
+                      ) : (
+                        (u.telegram_links || []).map((l) => (
+                          <div key={l.telegram_id} className="whitespace-nowrap">
+                            <span className="font-mono">{l.telegram_id}</span>
+                            {l.telegram_username ? (
+                              <span className="ml-1 text-neutral-400">@{l.telegram_username}</span>
+                            ) : null}
+                          </div>
+                        ))
+                      )}
+                    </td>
                     <td className="px-5 py-2.5">
                       <select
                         value={u.role}
@@ -555,7 +592,7 @@ function UsersPanel({ flash }: { flash: (m: string) => void }) {
                       <button
                         type="button"
                         onClick={() => {
-                          const pw = window.prompt(`លេខសម្ងាត់ថ្មីសម្រាប់ ${u.email} (≥6):`);
+                          const pw = window.prompt(`លេខសម្ងាត់ថ្មីសម្រាប់ ${u.username || u.email || u.id} (≥6):`);
                           if (pw) patchUser(u.id, { password: pw });
                         }}
                         className="mr-1 rounded-lg px-2.5 py-1 text-xs text-neutral-500 hover:bg-neutral-200 hover:text-black"

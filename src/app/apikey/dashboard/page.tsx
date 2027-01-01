@@ -25,7 +25,13 @@ interface LogRow {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [user, setUser] = useState<{ name: string; email: string; role: string } | null>(null);
+  const [user, setUser] = useState<{
+    name: string;
+    username: string;
+    user_code: string | null;
+    email: string;
+    role: string;
+  } | null>(null);
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [logs, setLogs] = useState<LogRow[]>([]);
   const [stats, setStats] = useState({ total: 0, success: 0, failed: 0 });
@@ -127,7 +133,15 @@ export default function DashboardPage() {
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
         <div>
           <h1 className="text-xl font-bold">Welcome, {user?.name || "Developer"}</h1>
-          <p className="text-xs text-neutral-500">{user?.email}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+            <span className="font-mono">@{user?.username || "—"}</span>
+            {user?.user_code && (
+              <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-mono font-semibold text-neutral-700">
+                ID: {user.user_code}
+              </span>
+            )}
+            {user?.email && <span className="text-neutral-400">{user.email}</span>}
+          </p>
         </div>
 
         {/* Stats */}

@@ -74,6 +74,7 @@ export function ChatApp() {
   const [onboardingName, setOnboardingName] = useState("");
   // null = still checking, false = signed out (chatting is blocked server-side)
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [me, setMe] = useState<{ username: string; userCode: string | null } | null>(null);
   const [memoryFacts, setMemoryFacts] = useState<string[]>([]);
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
@@ -110,6 +111,12 @@ export function ChatApp() {
           const data = await res.json();
           meId = data?.user?.userId || null;
           setSignedIn(Boolean(meId));
+          if (meId) {
+            setMe({
+              username: String(data?.user?.username || ""),
+              userCode: data?.user?.user_code || null,
+            });
+          }
         } else {
           setSignedIn(false);
         }
@@ -648,6 +655,17 @@ export function ChatApp() {
             >
               Sign in
             </Link>
+          </div>
+        )}
+
+        {signedIn === true && me?.username && (
+          <div className="mb-2 flex items-center justify-end gap-2 text-[11px] text-neutral-400">
+            <span className="font-mono">@{me.username}</span>
+            {me.userCode && (
+              <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-mono font-semibold text-neutral-600">
+                {me.userCode}
+              </span>
+            )}
           </div>
         )}
 
