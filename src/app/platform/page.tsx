@@ -185,7 +185,7 @@ export default function PlatformPage() {
           <div className="mx-auto mt-12 grid max-w-4xl grid-cols-2 gap-3 md:grid-cols-4">
             {[
               { label: "API សាធារណៈ", value: API_COUNT.toLocaleString(), icon: Globe },
-              { label: "ម៉ូដែល AI", value: "3+", icon: Cpu },
+              { label: "ម៉ូដែល AI", value: "2", icon: Cpu },
               { label: "ភាសា", value: "ខ្មែរ / អង់គ្លេស", icon: MessageSquare },
               { label: "គិតថ្លៃ", value: "0 រៀល", icon: Zap },
             ].map((s) => (
