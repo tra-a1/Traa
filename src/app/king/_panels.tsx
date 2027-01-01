@@ -468,8 +468,9 @@ interface KeyRow {
 }
 
 export function KeysPanel({ flash }: { flash: (m: string) => void }) {
-  const { data, loading, setData } = useJsonFetch<KeyRow[]>("/api/king/keys", "keys");
+  const { data, loading, setData, reload } = useJsonFetch<KeyRow[]>("/api/king/keys", "keys");
   const keys = data || [];
+  const [newSecret, setNewSecret] = useState<string | null>(null);
 
   async function patchKey(id: string, body: Record<string, unknown>) {
     const res = await fetch("/api/king/keys", {
@@ -483,11 +484,57 @@ export function KeysPanel({ flash }: { flash: (m: string) => void }) {
     flash("បានកែ");
   }
 
+  // New secret for an existing key: shown once here, then only its prefix is kept.
+  async function regenerateKey(k: KeyRow) {
+    if (!window.confirm(`បង្កើត key ថ្មីសម្រាប់ "${k.name}"? Key ចាស់នឹងឈប់ប្រើភ្លាម។`)) return;
+    const res = await fetch("/api/king/keys", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: k.id, action: "regenerate" }),
+    });
+    const d = await res.json();
+    if (!res.ok || !d.rawKey) return flash(d.error || "បង្កើតឡើងវិញបរាជ័យ");
+    setNewSecret(d.rawKey as string);
+    flash("បង្កើត key ថ្មីរួចរាល់ — ចម្លងទុកឥឡូវ");
+    reload();
+  }
+
   return (
     <div className="overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <div className="border-b border-neutral-200 px-5 py-3">
         <h2 className="text-sm font-semibold">API Keys ទាំងអស់ ({keys.length})</h2>
       </div>
+      {newSecret && (
+        <div className="border-b border-amber-200 bg-amber-50 px-5 py-3">
+          <p className="text-xs font-semibold text-amber-800">
+            Key ថ្មី — បង្ហាញតែម្តងនេះប៉ុណ្ណោះ សូមចម្លងទុកឥឡូវ៖
+          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2">
+            <code className="break-all font-mono text-[11px] text-neutral-900">{newSecret}</code>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(newSecret).then(
+                    () => flash("ចម្លងរួចរាល់"),
+                    () => flash("ចម្លងមិនបាន — សូមជ្រើសរើសដោយដៃ")
+                  );
+                }}
+                className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
+              >
+                ចម្លង
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewSecret(null)}
+                className="rounded-lg border border-neutral-200 px-2.5 py-1 text-[11px] text-neutral-600 hover:bg-neutral-50"
+              >
+                បិទ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {loading ? (
         <p className="p-8 text-center text-sm text-neutral-500">កំពុងទាញ...</p>
       ) : keys.length === 0 ? (
@@ -536,15 +583,24 @@ export function KeysPanel({ flash }: { flash: (m: string) => void }) {
                   </td>
                   <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(k.last_used_at)}</td>
                   <td className="px-5 py-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        patchKey(k.id, { status: k.status === "active" ? "revoked" : "active" })
-                      }
-                      className="rounded-lg px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-black"
-                    >
-                      {k.status === "active" ? "Revoke" : "Activate"}
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => regenerateKey(k)}
+                        className="rounded-lg px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-black"
+                      >
+                        បង្កើតថ្មី
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchKey(k.id, { status: k.status === "active" ? "revoked" : "active" })
+                        }
+                        className="rounded-lg px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-black"
+                      >
+                        {k.status === "active" ? "Revoke" : "Activate"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1102,6 +1158,35 @@ export function BotsPanel({ flash }: { flash: (m: string) => void }) {
   const [creating, setCreating] = useState(false);
   const [lastCode, setLastCode] = useState("");
   const [lastLink, setLastLink] = useState("");
+  const [busyBot, setBusyBot] = useState("");
+
+  // Admin-only: stop or restart a connected bot (clears / re-installs its webhook).
+  async function toggleBot(b: BotRow) {
+    const disconnecting = b.status === "active";
+    const msg = disconnecting
+      ? `ផ្តាច់ @${b.bot_username || b.label || "bot"}? bot នឹងឈប់ឆ្លើយតប។`
+      : `បើក @${b.bot_username || b.label || "bot"} ឡើងវិញ?`;
+    if (!window.confirm(msg)) return;
+    setBusyBot(b.id);
+    try {
+      const res = await fetch("/api/king/bots", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: b.id, action: disconnecting ? "disconnect" : "activate" }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d?.ok) {
+        flash(d?.error || "បរាជ័យ");
+        return;
+      }
+      bots.reload();
+      flash(disconnecting ? "បានផ្តាច់ bot" : "បានបើក bot វិញ");
+    } catch {
+      flash("បណ្តាញមានបញ្ហា");
+    } finally {
+      setBusyBot("");
+    }
+  }
 
   async function createInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -1313,6 +1398,7 @@ export function BotsPanel({ flash }: { flash: (m: string) => void }) {
                   <th className="px-5 py-2.5 font-medium">ស្ថានភាព</th>
                   <th className="px-5 py-2.5 font-medium">ភ្ជាប់</th>
                   <th className="px-5 py-2.5 font-medium">ចុងក្រោយ</th>
+                  <th className="px-5 py-2.5 text-right font-medium">សកម្មភាព</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-50">
@@ -1340,6 +1426,20 @@ export function BotsPanel({ flash }: { flash: (m: string) => void }) {
                     </td>
                     <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(b.created_at)}</td>
                     <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(b.last_seen_at)}</td>
+                    <td className="px-5 py-2.5 text-right">
+                      <button
+                        type="button"
+                        disabled={busyBot === b.id}
+                        onClick={() => toggleBot(b)}
+                        className={`rounded-lg px-2.5 py-1 text-xs disabled:opacity-40 ${
+                          b.status === "active"
+                            ? "text-red-600 hover:bg-red-50"
+                            : "text-emerald-700 hover:bg-emerald-50"
+                        }`}
+                      >
+                        {b.status === "active" ? "ផ្តាច់" : "បើកវិញ"}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
