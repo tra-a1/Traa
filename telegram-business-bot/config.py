@@ -35,6 +35,7 @@ class Config:
     max_tokens: int
     history_turns: int
     pause_minutes: int
+    manual_pause_minutes: int
     rate_per_minute: int
     window_hours: int
     db_path: str
@@ -60,6 +61,7 @@ def load() -> Config:
         max_tokens=_i("MAX_TOKENS", 800),
         history_turns=_i("HISTORY_TURNS", 8),
         pause_minutes=_i("PAUSE_MINUTES", 30),
+        manual_pause_minutes=_i("MANUAL_PAUSE_MINUTES", 0),
         rate_per_minute=_i("RATE_PER_MINUTE", 6),
         window_hours=_i("WINDOW_HOURS", 24),
         db_path=_s("DB_PATH", "bot.db"),

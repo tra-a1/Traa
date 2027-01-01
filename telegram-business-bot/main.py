@@ -192,70 +192,108 @@ async def on_deleted_business_messages(event: BusinessMessagesDeleted) -> None:
 
 
 async def handle_business_message(message: Message, bot: Bot, edited: bool) -> None:
+    sender = message.from_user
+    chat_id = message.chat.id if message.chat else 0
+
+    def skip(reason: str, **extra) -> None:
+        """Log every skipped business_message with the reason."""
+        tail = "".join(" %s=%s" % (k, v) for k, v in extra.items())
+        log.info(
+            "skip business_message chat=%s msg=%s sender=%s edited=%s reason=%s%s",
+            chat_id,
+            message.message_id,
+            getattr(sender, "id", None),
+            edited,
+            reason,
+            tail,
+        )
+
     try:
         conn_id = message.business_connection_id
-        sender = message.from_user
         if not conn_id or sender is None:
+            skip("missing_connection_or_sender")
             return
-        chat_id = message.chat.id
 
         # Never react to a message sent by a bot — including our own replies.
         if message.sender_business_bot is not None or sender.is_bot:
+            skip("bot_sender")
             return
 
         row = await refresh_connection(bot, conn_id)
         if not row:
+            skip("unknown_connection", conn=conn_id)
             return
         own = int(row["owner_id"] or 0) or owner_id()
 
-        # Owner sent a message manually => the human answered => pause this chat.
+        # Owner sent a message manually => the human answered => optionally pause.
         if sender.id == own:
             if store.was_sent(message.message_id):
+                skip("own_bot_reply")
                 return
-            if not edited:
-                until = store.pause(chat_id, cfg.pause_minutes * 60)
+            if edited:
+                skip("owner_edited_message")
+                return
+            if cfg.manual_pause_minutes > 0:
+                until = store.pause(chat_id, cfg.manual_pause_minutes * 60)
                 log.info(
-                    "owner replied manually chat=%s -> paused until %s",
+                    "owner replied manually chat=%s -> paused %s min (until %s)",
                     chat_id,
+                    cfg.manual_pause_minutes,
                     time.strftime("%H:%M", time.localtime(until)),
                 )
+            else:
+                log.info(
+                    "owner replied manually chat=%s -> no pause (MANUAL_PAUSE_MINUTES=0)",
+                    chat_id,
+                )
+            skip("owner_manual_reply")
             return
 
         # Connection must be enabled and allowed to reply.
-        if not row["is_enabled"] or not row["can_reply"]:
+        if not row["is_enabled"]:
+            skip("connection_disabled", conn=conn_id)
+            return
+        if not row["can_reply"]:
+            skip("no_can_reply_right", conn=conn_id)
             return
         if store.get_setting("enabled", "1") != "1":
+            skip("bot_switched_off")
             return
 
         # Private chats only.
         if message.chat.type != "private":
+            skip("not_private_chat", chat_type=message.chat.type)
             return
 
         body = (message.text or message.caption or "").strip()
         if not body:
+            skip("no_text")
             return
 
         if store.is_paused(chat_id):
+            skip("chat_paused")
             return
 
         # Dedupe: same message + same text => skip; edited text => answer again.
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
         if not store.mark_processed(chat_id, message.message_id, digest):
+            skip("duplicate")
             return
 
         # 24-hour activity window.
         now = int(time.time())
         msg_ts = int(message.date.timestamp()) if message.date else now
         if now - msg_ts > cfg.window_hours * 3600:
-            log.info("outside %sh window chat=%s", cfg.window_hours, chat_id)
+            skip("outside_window", age_s=now - msg_ts)
             return
         last_incoming[chat_id] = max(last_incoming.get(chat_id, msg_ts), msg_ts)
         if now - last_incoming[chat_id] > cfg.window_hours * 3600:
+            skip("outside_window")
             return
 
         # Rate limit per chat.
         if not limiter.allow(chat_id):
-            log.info("rate limited chat=%s", chat_id)
+            skip("rate_limited")
             return
 
         # Build the conversation.
@@ -281,6 +319,7 @@ async def handle_business_message(message: Message, bot: Bot, edited: bool) -> N
             reply = await ai.chat(cfg, messages)
         except Exception as exc:  # noqa: BLE001
             log.warning("AI error chat=%s: %s", chat_id, exc)
+            skip("ai_error", error=str(exc)[:120])
             return
 
         # Send as the business account: business_connection_id is required.
@@ -297,11 +336,19 @@ async def handle_business_message(message: Message, bot: Bot, edited: bool) -> N
             store.remember_sent(sent.message_id)
             delivered += 1
         if not delivered:
+            skip("send_failed")
             return
 
         store.add_history(chat_id, "user", body)
         store.add_history(chat_id, "assistant", reply)
         store.prune_history(chat_id, keep=cfg.history_turns * 6)
+        log.info(
+            "replied chat=%s msg=%s chunks=%s chars=%s",
+            chat_id,
+            message.message_id,
+            delivered,
+            len(reply),
+        )
     except Exception:  # noqa: BLE001
         log.exception("business message handler failed")
 
@@ -431,6 +478,12 @@ async def cmd_status(message: Message) -> None:
         "model: %s" % cfg.openai_model,
         "prompt: %s" % (((store.get_setting("prompt") or "").strip()) or "(default)"),
         "pause: %s min" % cfg.pause_minutes,
+        "manual pause: %s"
+        % (
+            "%s min" % cfg.manual_pause_minutes
+            if cfg.manual_pause_minutes > 0
+            else "disabled"
+        ),
     ]
     for row in store.connections():
         lines.append(
