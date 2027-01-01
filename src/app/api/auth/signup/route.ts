@@ -2,37 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { hashPassword, signSession, SESSION_COOKIE_NAME } from "@/lib/security";
 import { createLimiter, clientIp } from "@/lib/rateLimit";
-import {
-  isValidUsername,
-  normalizeEmail,
-  normalizeUsername,
-  parseUserCode,
-  formatUserCode,
-} from "@/lib/accounts";
+import { isValidUsername, normalizeEmail, normalizeUsername, nextUserCode } from "@/lib/accounts";
 
 const signupLimiter = createLimiter(10, 10 * 60_000);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/**
- * Pick the next "D-0007" code. user_code is UNIQUE, so two signups at the same
- * moment can compute the same value; the loser gets 23505 and the caller asks
- * again, which is why this reads the current max every time.
- */
-async function nextCode(): Promise<string> {
-  const supabase = getSupabase();
-  const { data } = await supabase
-    .from("tra_api_users")
-    .select("user_code")
-    .not("user_code", "is", null)
-    .limit(1000);
-  let max = 0;
-  for (const row of data || []) {
-    const n = parseUserCode((row as { user_code?: string }).user_code);
-    if (n > max) max = n;
-  }
-  return formatUserCode(max + 1);
-}
 
 /**
  * One-shot admin bootstrap (kept from the email-based design, now keyed on
@@ -142,10 +116,10 @@ export async function POST(req: NextRequest) {
     let created = null as CreatedRow | null;
     let lastError = "";
 
-    // Two attempts: a user_code collision just means someone else took that
-    // number milliseconds earlier, so recompute and retry once.
+    // Retry a couple of times: an 8-char code collision is astronomically
+    // unlikely, but user_code is UNIQUE so a loser must ask for a new one.
     for (let attempt = 0; attempt < 3 && !created; attempt++) {
-      const user_code = await nextCode();
+      const user_code = await nextUserCode(supabase);
       const { data, error } = await supabase
         .from("tra_api_users")
         .insert({ username, user_code, email: email || null, name: displayName, password_hash, role: "user" })

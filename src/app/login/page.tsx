@@ -45,7 +45,8 @@ export default function LoginPage() {
           </h1>
           <p className="text-base leading-relaxed text-neutral-600">
             ប្រើ <strong>username</strong> និង <strong>password</strong> របស់អ្នក។
-            គណនីថ្មីទទួលបាន ID ដូចជា <span className="font-mono font-semibold">D-0007</span>{" "}
+            គណនីថ្មីទទួលបាន ID ៨ខ្ទង់ (លេខលាយអក្សរ) ដូចជា{" "}
+            <span className="font-mono font-semibold">7k3m9x2p</span>{" "}
             ដោយស្វ័យប្រវត្តិ ហើយ admin ឃើញវានៅផ្ទាំងគ្រប់គ្រង។
           </p>
           <ul className="space-y-2 text-sm text-neutral-600">

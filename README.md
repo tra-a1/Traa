@@ -52,9 +52,11 @@ Minimal, modern, premium AI assistant built with Next.js, TypeScript, Tailwind C
 
 - Signing up takes a **username** and a **password**; email is optional.
   Username rules: 3-32 characters, `a-z 0-9 . _ -` (stored lowercase).
-- Every account is given a short public ID (`D-0001`, `D-0002`, ...) that is
-  shown under the user's name in the app and in the King panel. The UUID `id`
-  stays internal.
+- Every account is given an 8-character mixed ID (letters + digits, e.g.
+  `7k3m9x2p`) that is shown under the user's name in the app and in the King
+  panel. It is random (not a counter), so it does not reveal how many accounts
+  exist. Older `D-0001`-style codes still work for linking. The UUID `id` stays
+  internal.
 - `/api/auth/login` accepts the username (an email is still accepted and mapped).
 - Memory rows (`dopie_memories.profile_name`) are keyed by username.
 

@@ -11,6 +11,7 @@ import {
   Database,
   Key,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -43,7 +44,16 @@ interface RecentLog {
   user_email?: string | null;
 }
 
-type Tab = "overview" | "users" | "keys" | "logs" | "sessions" | "memories" | "mcp" | "words";
+type Tab =
+  | "overview"
+  | "users"
+  | "keys"
+  | "logs"
+  | "sessions"
+  | "memories"
+  | "mcp"
+  | "words"
+  | "everything";
 
 const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "overview", label: "ទិដ្ឋភាពទូទៅ", icon: LayoutDashboard },
@@ -54,6 +64,7 @@ const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: st
   { id: "memories", label: "Memory", icon: Database },
   { id: "mcp", label: "MCP", icon: Cpu },
   { id: "words", label: "ពាក្យខ្មែរ", icon: BookOpen },
+  { id: "everything", label: "អ្វីៗទាំងអស់", icon: ListChecks },
 ];
 
 function StatTile({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
@@ -365,6 +376,7 @@ export default function KingPage() {
         {tab === "memories" && <MemoriesPanel flash={flash} />}
         {tab === "mcp" && <McpPanel flash={flash} />}
         {tab === "words" && <WordsPanel flash={flash} />}
+        {tab === "everything" && <EverythingPanel flash={flash} />}
       </div>
 
       {toast && (
@@ -377,6 +389,166 @@ export default function KingPage() {
 }
 
 /* ------------------------------------------------------------------ panels */
+
+/* "អ្វីៗទាំងអស់" — every activity source merged into one newest-first feed. */
+
+interface ActivityItem {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string;
+  who: string;
+  at: string;
+}
+
+const ACTIVITY_LABELS: { id: string; label: string }[] = [
+  { id: "", label: "ទាំងអស់" },
+  { id: "user", label: "គណនី" },
+  { id: "chat", label: "Chat" },
+  { id: "session", label: "Sessions" },
+  { id: "memory", label: "Memory" },
+  { id: "key", label: "API Keys" },
+  { id: "api", label: "API Logs" },
+  { id: "telegram", label: "Telegram" },
+  { id: "word", label: "ពាក្យខ្មែរ" },
+];
+
+const ACTIVITY_COLORS: Record<string, string> = {
+  user: "bg-indigo-100 text-indigo-800",
+  chat: "bg-emerald-100 text-emerald-800",
+  session: "bg-emerald-100 text-emerald-800",
+  memory: "bg-violet-100 text-violet-800",
+  key: "bg-amber-100 text-amber-800",
+  api: "bg-neutral-200 text-neutral-800",
+  telegram: "bg-sky-100 text-sky-800",
+  word: "bg-rose-100 text-rose-800",
+};
+
+function EverythingPanel({ flash }: { flash: (m: string) => void }) {
+  const [kind, setKind] = useState("");
+  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [auto, setAuto] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/king/activity" + (kind ? "?kind=" + kind : ""));
+      if (res.status === 401 || res.status === 403) {
+        flash("អ្នកមិនមែន admin ទេ");
+        return;
+      }
+      const d = await res.json();
+      setItems(d.items || []);
+      setCounts(d.counts || {});
+      setTotal(d.total || 0);
+    } catch {
+      flash("ទាញទិន្នន័យបរាជ័យ");
+    } finally {
+      setLoading(false);
+    }
+  }, [kind, flash]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Live refresh every 15s while the tab is open.
+  useEffect(() => {
+    if (!auto) return;
+    const t = window.setInterval(load, 15_000);
+    return () => window.clearInterval(t);
+  }, [auto, load]);
+
+  const totalAll = Object.values(counts).reduce((a, b) => a + b, 0);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {ACTIVITY_LABELS.map((f) => (
+            <button
+              key={f.id || "all"}
+              type="button"
+              onClick={() => setKind(f.id)}
+              className={`rounded-full px-3 py-1.5 text-[11px] font-medium transition ${
+                kind === f.id
+                  ? "bg-black text-white"
+                  : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-400"
+              }`}
+            >
+              {f.label}
+              {f.id && counts[f.id] ? (
+                <span className="ml-1 text-neutral-400">{counts[f.id]}</span>
+              ) : null}
+              {!f.id && totalAll ? (
+                <span className="ml-1 opacity-60">{totalAll}</span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAuto((v) => !v)}
+            className={`rounded-full px-3 py-1.5 text-[11px] font-medium transition ${
+              auto ? "bg-emerald-100 text-emerald-800" : "border border-neutral-200 bg-white text-neutral-500"
+            }`}
+          >
+            {auto ? "Auto-refresh បើក" : "Auto-refresh បិទ"}
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-[11px] font-medium text-neutral-700 hover:border-neutral-400"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> ផ្ទុកឡើងវិញ
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3">
+          <h2 className="text-sm font-semibold">សកម្មភាពទាំងអស់</h2>
+          <span className="text-[11px] text-neutral-500">
+            បង្ហាញ {items.length} / {total}
+          </span>
+        </div>
+        {items.length === 0 ? (
+          <p className="p-10 text-center text-sm text-neutral-500">
+            {loading ? "កំពុងផ្ទុក..." : "មិនមានសកម្មភាពទេ។"}
+          </p>
+        ) : (
+          <ul className="divide-y divide-neutral-100">
+            {items.map((it) => (
+              <li key={it.id} className="flex flex-wrap items-start gap-3 px-5 py-3 hover:bg-neutral-50">
+                <span
+                  className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    ACTIVITY_COLORS[it.kind] || "bg-neutral-100 text-neutral-600"
+                  }`}
+                >
+                  {it.kind}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-neutral-900">{it.title}</p>
+                  <p className="mt-0.5 line-clamp-2 text-xs text-neutral-500">{it.detail}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="font-mono text-[11px] text-neutral-500">{it.who}</p>
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-neutral-400">
+                    {fmtTime(it.at)}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function useJsonFetch<T>(url: string, key: string, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);

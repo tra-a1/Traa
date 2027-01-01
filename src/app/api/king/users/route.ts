@@ -2,13 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
 import { hashPassword } from "@/lib/security";
-import {
-  formatUserCode,
-  isValidUsername,
-  normalizeEmail,
-  normalizeUsername,
-  parseUserCode,
-} from "@/lib/accounts";
+import { isValidUsername, normalizeEmail, normalizeUsername, nextUserCode } from "@/lib/accounts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -109,26 +103,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Username is already taken." }, { status: 409 });
     }
 
-    // Next code from the current maximum, retried on the unique race.
-    const { data: codes } = await supabase
-      .from("tra_api_users")
-      .select("user_code")
-      .not("user_code", "is", null)
-      .limit(1000);
-    let max = 0;
-    for (const c of codes || []) {
-      const n = parseUserCode((c as { user_code?: string }).user_code);
-      if (n > max) max = n;
-    }
-
     let created = null as Record<string, unknown> | null;
     let lastMsg = "";
-    for (let attempt = 0; attempt < 3 && !created; attempt++) {
+    for (let attempt = 0; attempt < 4 && !created; attempt++) {
       const { data, error } = await supabase
         .from("tra_api_users")
         .insert({
           username,
-          user_code: formatUserCode(max + 1 + attempt),
+          user_code: await nextUserCode(supabase),
           email: email || null,
           name: cleanName || username,
           password_hash: hashPassword(password),
