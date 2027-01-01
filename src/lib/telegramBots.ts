@@ -134,17 +134,32 @@ export type InviteState = "active" | "revoked" | "expired" | "exhausted";
 export function inviteState(inv: InviteRow): InviteState {
   if (inv.revoked) return "revoked";
   if (inv.expires_at && new Date(inv.expires_at).getTime() <= Date.now()) return "expired";
+  // One bot per link: an invite with any use is done, whatever max_uses says
+  // (older rows were created before the limit was fixed at 1).
+  if (Number(inv.uses) >= 1) return "exhausted";
   if (Number(inv.uses) >= Number(inv.max_uses || 1)) return "exhausted";
   return "active";
 }
 
+/** Invite codes are 6 characters, typed by hand as often as clicked. */
+export const INVITE_CODE_LEN = 6;
+/** An invite is valid for 24 hours from the moment admin creates it. */
+export const INVITE_TTL_HOURS = 24;
+/** One invite = one bot. A code dies the moment it is used. */
+export const INVITE_MAX_USES = 1;
+
 export function newInviteCode(): string {
-  // 12 chars from an unambiguous alphabet; typed or clicked by a human.
+  // 6 chars from an unambiguous alphabet (no l, o, 0, 1); typed by a human.
   const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-  const bytes = crypto.randomBytes(12);
+  const bytes = crypto.randomBytes(INVITE_CODE_LEN);
   let out = "";
-  for (let i = 0; i < 12; i++) out += alphabet[bytes[i] % alphabet.length];
+  for (let i = 0; i < INVITE_CODE_LEN; i++) out += alphabet[bytes[i] % alphabet.length];
   return out;
+}
+
+/** Shape check before hitting the database. */
+export function isInviteCode(raw: unknown): boolean {
+  return /^[a-z0-9]{6}$/.test(String(raw || "").trim().toLowerCase());
 }
 
 export async function findInvite(supabase: SupabaseClient, code: string) {

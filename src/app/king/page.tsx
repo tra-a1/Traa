@@ -1441,29 +1441,30 @@ function BotsPanel({ flash }: { flash: (m: string) => void }) {
   const invites = useJsonFetch<InviteRow[]>("/api/king/invites", "invites");
   const bots = useJsonFetch<BotRow[]>("/api/telegram/bot?list=1", "bots");
   const [note, setNote] = useState("");
-  const [maxUses, setMaxUses] = useState(1);
-  const [hours, setHours] = useState(24);
   const [creating, setCreating] = useState(false);
+  const [lastCode, setLastCode] = useState("");
   const [lastLink, setLastLink] = useState("");
 
   async function createInvite(e: React.FormEvent) {
     e.preventDefault();
     setCreating(true);
     try {
+      // One use, 24 hours, one bot — fixed on the server too.
       const res = await fetch("/api/king/invites", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note, max_uses: maxUses, expires_hours: hours }),
+        body: JSON.stringify({ note }),
       });
       const data = await res.json();
       if (!res.ok || !data?.ok) {
         flash(data?.error || "បង្កើតលីងបរាជ័យ");
         return;
       }
+      setLastCode(data.invite?.code || "");
       setLastLink(data.invite?.url || "");
       setNote("");
       invites.reload();
-      flash("បង្កើតលីងរួចរាល់");
+      flash("បង្កើត code រួចរាល់");
     } catch {
       flash("បណ្តាញមានបញ្ហា");
     } finally {
@@ -1503,60 +1504,53 @@ function BotsPanel({ flash }: { flash: (m: string) => void }) {
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-neutral-200 bg-white p-5">
-        <h2 className="text-sm font-semibold">បង្កើតលីង invite ថ្មី</h2>
+        <h2 className="text-sm font-semibold">បង្កើត code ភ្ជាប់ bot ថ្មី</h2>
         <p className="mt-1 text-xs text-neutral-500">
-          ផ្ញើលីងនេះទៅអ្នកដែលចង់បាន bot ដូចយើង។ គេបើកលីង → បង្កើតគណនី → បញ្ចូល token bot ពី @BotFather។
+          Code មាន ៦ ខ្ទង់ · ប្រើបានតែម្តង · ផុតកំណត់ក្នុង ២៤ ម៉ោង · ភ្ជាប់បានតែ ១ bot។
+          ផ្ញើ code ទៅអ្នកដែលចង់បាន bot ដូចយើង៖ គេបើក <span className="font-mono">/connect/bot</span> → ដាក់ code →
+          បង្កើតគណនី → បញ្ចូល token bot ពី @BotFather។
           គ្មាន API key ត្រូវផ្តល់ទេ ហើយសារទាំងអស់នឹងបង្ហាញក្នុងគណនីគេ។
         </p>
-        <form onSubmit={createInvite} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+        <form onSubmit={createInvite} className="mt-4 flex flex-wrap gap-3">
           <input
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="ឈ្មោះ / កំណត់សម្គាល់"
-            className="rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black sm:col-span-2"
+            placeholder="ឈ្មោះ / កំណត់សម្គាល់ (ស្រេចចិត្ត)"
+            className="min-w-[200px] flex-1 rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black"
           />
-          <input
-            type="number"
-            min={1}
-            max={100}
-            value={maxUses}
-            onChange={(e) => setMaxUses(Number(e.target.value) || 1)}
-            title="ចំនួនដងដែលប្រើបាន"
-            className="rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black"
-          />
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={0}
-              max={8760}
-              value={hours}
-              onChange={(e) => setHours(Number(e.target.value) || 0)}
-              title="ផុតកំណត់ក្នុង X ម៉ោង (0 = មិនផុត)"
-              className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black"
-            />
-            <button
-              type="submit"
-              disabled={creating}
-              className="shrink-0 rounded-xl bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
-            >
-              {creating ? "..." : "បង្កើត"}
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={creating}
+            className="shrink-0 rounded-xl bg-black px-5 py-2 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+          >
+            {creating ? "..." : "បង្កើត code"}
+          </button>
         </form>
-        <p className="mt-2 text-[11px] text-neutral-400">
-          ចំនួនដងប្រើ (1) · ផុតកំណត់ក្នុងម៉ោង (0 = មិនផុតកំណត់)
-        </p>
-        {lastLink && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-            <code className="min-w-0 flex-1 break-all text-xs text-emerald-900">{lastLink}</code>
-            <button
-              type="button"
-              onClick={() => copy(lastLink)}
-              className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
-            >
-              ចម្លងលីង
-            </button>
+        {lastCode && (
+          <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-mono text-2xl font-bold tracking-[0.3em] text-emerald-900">
+                {lastCode}
+              </span>
+              <button
+                type="button"
+                onClick={() => copy(lastCode)}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                ចម្លង code
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all text-[11px] text-emerald-800">{lastLink}</code>
+              <button
+                type="button"
+                onClick={() => copy(lastLink)}
+                className="shrink-0 rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800"
+              >
+                ចម្លងលីង
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1596,8 +1590,8 @@ function BotsPanel({ flash }: { flash: (m: string) => void }) {
                         {INVITE_STATE_LABEL[inv.state] || inv.state}
                       </span>
                     </td>
-                    <td className="max-w-[240px] truncate px-5 py-2.5 font-mono text-[11px] text-neutral-600">
-                      /connect/bot?invite={inv.code}
+                    <td className="px-5 py-2.5 font-mono text-sm font-semibold tracking-wider text-neutral-800">
+                      {inv.code}
                     </td>
                     <td className="max-w-[160px] truncate px-5 py-2.5 text-xs text-neutral-600">{inv.note || "—"}</td>
                     <td className="px-5 py-2.5 text-xs tabular-nums text-neutral-500">

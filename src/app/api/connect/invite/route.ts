@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
-import { findInvite, inviteState } from "@/lib/telegramBots";
+import { findInvite, inviteState, isInviteCode } from "@/lib/telegramBots";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +16,9 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   const code = (req.nextUrl.searchParams.get("code") || "").trim();
+  if (!isInviteCode(code)) {
+    return NextResponse.json({ ok: false, state: "unknown", error: "Invalid invite code" }, { status: 404 });
+  }
   const invite = await findInvite(getSupabase(), code);
   if (!invite) {
     return NextResponse.json({ ok: false, state: "unknown", error: "Invalid invite link" }, { status: 404 });
