@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { hashApiKey } from "@/lib/security";
+import { resolveTenantBot } from "@/lib/telegramTenant";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,6 +49,35 @@ export async function POST(req: NextRequest) {
     const telegramId = String(body.telegram_id || "").trim();
     if (!/^\d{3,20}$/.test(telegramId)) {
       return NextResponse.json({ ok: false, error: "Invalid telegram_id" }, { status: 400 });
+    }
+
+    // Tenant bot: whoever talks to THAT bot belongs to its owner. The webhook
+    // marks the call with X-Tra-Bot, so no lookup by username is needed and a
+    // customer chatting with their own bot shows up on their own account.
+    const tenant = await resolveTenantBot(req);
+    if (tenant?.ownerId) {
+      const { data: ownerRow } = await supabase
+        .from("tra_api_users")
+        .select("username")
+        .eq("id", tenant.ownerId)
+        .maybeSingle();
+      const ownerUsername = (ownerRow as { username?: string } | null)?.username || null;
+      const { error: tenantErr } = await supabase.from("telegram_links").upsert(
+        {
+          telegram_id: telegramId,
+          telegram_username: String(body.username || "").trim().replace(/^@/, "") || null,
+          telegram_name: String(body.name || "").trim() || null,
+          dopie_username: ownerUsername,
+          chat_id: String(body.chat_id || "") || null,
+          chat_type: String(body.chat_type || "") || null,
+          last_seen_at: new Date().toISOString(),
+        },
+        { onConflict: "telegram_id" }
+      );
+      if (tenantErr) {
+        return NextResponse.json({ ok: false, error: tenantErr.message }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true, dopie_username: ownerUsername, bot: tenant.botUsername || null });
     }
 
     const requested = (body.dopie_username || "").trim().toLowerCase();

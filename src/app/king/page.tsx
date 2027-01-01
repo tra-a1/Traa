@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  Bot,
   BookOpen,
   Crown,
   Cpu,
@@ -32,6 +33,7 @@ interface Stats {
   logs: number;
   mcpServers: number;
   khmerWords: number;
+  telegramBots: number;
 }
 
 interface RecentLog {
@@ -53,6 +55,7 @@ type Tab =
   | "memories"
   | "mcp"
   | "words"
+  | "bots"
   | "everything";
 
 const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -64,6 +67,7 @@ const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: st
   { id: "memories", label: "Memory", icon: Database },
   { id: "mcp", label: "MCP", icon: Cpu },
   { id: "words", label: "ពាក្យខ្មែរ", icon: BookOpen },
+  { id: "bots", label: "Telegram Bots", icon: Bot },
   { id: "everything", label: "អ្វីៗទាំងអស់", icon: ListChecks },
 ];
 
@@ -376,6 +380,7 @@ export default function KingPage() {
         {tab === "memories" && <MemoriesPanel flash={flash} />}
         {tab === "mcp" && <McpPanel flash={flash} />}
         {tab === "words" && <WordsPanel flash={flash} />}
+        {tab === "bots" && <BotsPanel flash={flash} />}
         {tab === "everything" && <EverythingPanel flash={flash} />}
       </div>
 
@@ -410,6 +415,7 @@ const ACTIVITY_LABELS: { id: string; label: string }[] = [
   { id: "key", label: "API Keys" },
   { id: "api", label: "API Logs" },
   { id: "telegram", label: "Telegram" },
+  { id: "bot", label: "Bots" },
   { id: "word", label: "ពាក្យខ្មែរ" },
 ];
 
@@ -421,6 +427,7 @@ const ACTIVITY_COLORS: Record<string, string> = {
   key: "bg-amber-100 text-amber-800",
   api: "bg-neutral-200 text-neutral-800",
   telegram: "bg-sky-100 text-sky-800",
+  bot: "bg-cyan-100 text-cyan-800",
   word: "bg-rose-100 text-rose-800",
 };
 
@@ -1388,6 +1395,303 @@ function WordsPanel({ flash }: { flash: (m: string) => void }) {
                 </button>
               </span>
             ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------- Telegram Bots tab */
+
+interface InviteRow {
+  id: string;
+  code: string;
+  note: string | null;
+  max_uses: number;
+  uses: number;
+  expires_at: string | null;
+  revoked: boolean;
+  created_at: string;
+  last_used_at: string | null;
+  state: string;
+  url: string;
+}
+
+interface BotRow {
+  id: string;
+  bot_username: string | null;
+  label: string | null;
+  status: string;
+  created_at: string;
+  last_seen_at: string | null;
+  owner_username: string | null;
+  owner_user_code: string | null;
+}
+
+const INVITE_STATE_LABEL: Record<string, string> = {
+  active: "ប្រើបាន",
+  revoked: "បង្កាត់",
+  expired: "ផុតកំណត់",
+  exhausted: "ប្រើអស់",
+  unknown: "មិនត្រឹមត្រូវ",
+};
+
+function BotsPanel({ flash }: { flash: (m: string) => void }) {
+  const invites = useJsonFetch<InviteRow[]>("/api/king/invites", "invites");
+  const bots = useJsonFetch<BotRow[]>("/api/telegram/bot?list=1", "bots");
+  const [note, setNote] = useState("");
+  const [maxUses, setMaxUses] = useState(1);
+  const [hours, setHours] = useState(24);
+  const [creating, setCreating] = useState(false);
+  const [lastLink, setLastLink] = useState("");
+
+  async function createInvite(e: React.FormEvent) {
+    e.preventDefault();
+    setCreating(true);
+    try {
+      const res = await fetch("/api/king/invites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note, max_uses: maxUses, expires_hours: hours }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        flash(data?.error || "បង្កើតលីងបរាជ័យ");
+        return;
+      }
+      setLastLink(data.invite?.url || "");
+      setNote("");
+      invites.reload();
+      flash("បង្កើតលីងរួចរាល់");
+    } catch {
+      flash("បណ្តាញមានបញ្ហា");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash("ចម្លងរួចរាល់");
+    } catch {
+      flash("ចម្លងមិនបាន — សូមជ្រើសរើសដោយដៃ");
+    }
+  }
+
+  async function toggleInvite(inv: InviteRow) {
+    const action = inv.revoked ? "restore" : "revoke";
+    const res = await fetch("/api/king/invites", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: inv.id, action }),
+    });
+    if (!res.ok) return flash("បរាជ័យ");
+    invites.reload();
+    flash(action === "revoke" ? "បានបង្កាត់លីង" : "បានបើកលីងវិញ");
+  }
+
+  async function removeInvite(id: string) {
+    if (!window.confirm("លុបលីងនេះ?")) return;
+    const res = await fetch(`/api/king/invites?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!res.ok) return flash("លុបបរាជ័យ");
+    invites.reload();
+    flash("បានលុប");
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5">
+        <h2 className="text-sm font-semibold">បង្កើតលីង invite ថ្មី</h2>
+        <p className="mt-1 text-xs text-neutral-500">
+          ផ្ញើលីងនេះទៅអ្នកដែលចង់បាន bot ដូចយើង។ គេបើកលីង → បង្កើតគណនី → បញ្ចូល token bot ពី @BotFather។
+          គ្មាន API key ត្រូវផ្តល់ទេ ហើយសារទាំងអស់នឹងបង្ហាញក្នុងគណនីគេ។
+        </p>
+        <form onSubmit={createInvite} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="ឈ្មោះ / កំណត់សម្គាល់"
+            className="rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black sm:col-span-2"
+          />
+          <input
+            type="number"
+            min={1}
+            max={100}
+            value={maxUses}
+            onChange={(e) => setMaxUses(Number(e.target.value) || 1)}
+            title="ចំនួនដងដែលប្រើបាន"
+            className="rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black"
+          />
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={0}
+              max={8760}
+              value={hours}
+              onChange={(e) => setHours(Number(e.target.value) || 0)}
+              title="ផុតកំណត់ក្នុង X ម៉ោង (0 = មិនផុត)"
+              className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-black"
+            />
+            <button
+              type="submit"
+              disabled={creating}
+              className="shrink-0 rounded-xl bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+            >
+              {creating ? "..." : "បង្កើត"}
+            </button>
+          </div>
+        </form>
+        <p className="mt-2 text-[11px] text-neutral-400">
+          ចំនួនដងប្រើ (1) · ផុតកំណត់ក្នុងម៉ោង (0 = មិនផុតកំណត់)
+        </p>
+        {lastLink && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <code className="min-w-0 flex-1 break-all text-xs text-emerald-900">{lastLink}</code>
+            <button
+              type="button"
+              onClick={() => copy(lastLink)}
+              className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              ចម្លងលីង
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="border-b border-neutral-200 px-5 py-3">
+          <h2 className="text-sm font-semibold">លីង invite ({invites.data?.length || 0})</h2>
+        </div>
+        {invites.loading ? (
+          <p className="p-8 text-center text-sm text-neutral-500">កំពុងទាញ...</p>
+        ) : (invites.data || []).length === 0 ? (
+          <p className="p-8 text-center text-sm text-neutral-500">មិនមានលីងទេ។</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-neutral-50 text-[11px] uppercase tracking-wide text-neutral-500">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">ស្ថានភាព</th>
+                  <th className="px-5 py-2.5 font-medium">លីង</th>
+                  <th className="px-5 py-2.5 font-medium">សម្គាល់</th>
+                  <th className="px-5 py-2.5 font-medium">ប្រើ</th>
+                  <th className="px-5 py-2.5 font-medium">បង្កើត</th>
+                  <th className="px-5 py-2.5 text-right font-medium">សកម្មភាព</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {(invites.data || []).map((inv) => (
+                  <tr key={inv.id} className="hover:bg-neutral-50">
+                    <td className="px-5 py-2.5 text-xs">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          inv.state === "active"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-neutral-100 text-neutral-500"
+                        }`}
+                      >
+                        {INVITE_STATE_LABEL[inv.state] || inv.state}
+                      </span>
+                    </td>
+                    <td className="max-w-[240px] truncate px-5 py-2.5 font-mono text-[11px] text-neutral-600">
+                      /connect/bot?invite={inv.code}
+                    </td>
+                    <td className="max-w-[160px] truncate px-5 py-2.5 text-xs text-neutral-600">{inv.note || "—"}</td>
+                    <td className="px-5 py-2.5 text-xs tabular-nums text-neutral-500">
+                      {inv.uses}/{inv.max_uses}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(inv.created_at)}</td>
+                    <td className="px-5 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => copy(inv.url)}
+                        className="mr-1 rounded-lg px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-black"
+                      >
+                        ចម្លង
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleInvite(inv)}
+                        className="mr-1 rounded-lg px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-black"
+                      >
+                        {inv.revoked ? "បើកវិញ" : "បង្កាត់"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeInvite(inv.id)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        លុប
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3">
+          <h2 className="text-sm font-semibold">Bot ដែលបានភ្ជាប់ ({bots.data?.length || 0})</h2>
+          <button
+            type="button"
+            onClick={() => bots.reload()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-[11px] font-medium text-neutral-700 hover:border-neutral-400"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${bots.loading ? "animate-spin" : ""}`} /> ផ្ទុកឡើងវិញ
+          </button>
+        </div>
+        {bots.loading ? (
+          <p className="p-8 text-center text-sm text-neutral-500">កំពុងទាញ...</p>
+        ) : (bots.data || []).length === 0 ? (
+          <p className="p-8 text-center text-sm text-neutral-500">មិនមាន bot ភ្ជាប់ទេ។</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-neutral-50 text-[11px] uppercase tracking-wide text-neutral-500">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">Bot</th>
+                  <th className="px-5 py-2.5 font-medium">ម្ចាស់</th>
+                  <th className="px-5 py-2.5 font-medium">ស្ថានភាព</th>
+                  <th className="px-5 py-2.5 font-medium">ភ្ជាប់</th>
+                  <th className="px-5 py-2.5 font-medium">ចុងក្រោយ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {(bots.data || []).map((b) => (
+                  <tr key={b.id} className="hover:bg-neutral-50">
+                    <td className="px-5 py-2.5 text-sm font-medium">
+                      {b.bot_username ? "@" + b.bot_username : b.label || "—"}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-neutral-600">
+                      {b.owner_username ? "@" + b.owner_username : "—"}
+                      {b.owner_user_code ? (
+                        <span className="ml-1 font-mono text-[10px] text-neutral-400">{b.owner_user_code}</span>
+                      ) : null}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          b.status === "active"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-neutral-100 text-neutral-500"
+                        }`}
+                      >
+                        {b.status}
+                      </span>
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(b.created_at)}</td>
+                    <td className="px-5 py-2.5 text-xs text-neutral-500">{fmtTime(b.last_seen_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

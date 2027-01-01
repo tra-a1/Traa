@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import {
   createGeminiClient,
   getGeminiApiKeys,
@@ -9,6 +9,7 @@ import { getSupabase } from "@/lib/supabase";
 import { hashApiKey, getSessionUser } from "@/lib/security";
 import { createLimiter, clientIp } from "@/lib/rateLimit";
 import { DEFAULT_MODEL_ID, modelCandidates } from "@/lib/models";
+import { resolveTenantBot } from "@/lib/telegramTenant";
 
 export const runtime = "nodejs";
 // Allow long streams (up to 10000 output tokens) without the platform cutting them off.
@@ -67,7 +68,15 @@ type ChatSessionIdentity = {
   email: string;
   name: string;
 };
-type ChatKeyIdentity = { ok: true; kind: "apikey"; userId: string; keyId: string };
+type ChatKeyIdentity = {
+  ok: true;
+  kind: "apikey";
+  userId: string;
+  keyId: string;
+  /** Set when the call came from a tenant Telegram bot: usage + history go to this account. */
+  tenantOwnerId?: string | null;
+  tenantBotId?: string;
+};
 type ChatIdentity = ChatSessionIdentity | ChatKeyIdentity | { ok: false; response: Response };
 
 /**
@@ -101,7 +110,15 @@ async function identify(req: NextRequest): Promise<ChatIdentity> {
         response: Response.json({ error: "Invalid or revoked API key" }, { status: 403 }),
       };
     }
-    return { ok: true, kind: "apikey", userId: data.user_id, keyId: data.id };
+    const tenant = await resolveTenantBot(req);
+    return {
+      ok: true,
+      kind: "apikey",
+      userId: data.user_id,
+      keyId: data.id,
+      tenantOwnerId: tenant?.ownerId || null,
+      tenantBotId: tenant?.botId,
+    };
   }
 
   const session = await getSessionUser();
@@ -138,13 +155,49 @@ async function loadMemory(identity: ChatIdentity): Promise<string[]> {
   }
 }
 
+/**
+ * A tenant Telegram bot has no browser, so its conversation never reaches
+ * /api/sessions. Saving it here is what makes "all the messages go to admin"
+ * true: one chat_sessions row per tenant bot, owned by the bot owner, holding
+ * the whole conversation the webhook just sent.
+ */
+async function saveTenantSession(
+  identity: ChatIdentity,
+  messages: IncomingMessage[]
+): Promise<void> {
+  if (!identity.ok || identity.kind !== "apikey") return;
+  if (!identity.tenantOwnerId || !identity.tenantBotId) return;
+  try {
+    const supabase = getSupabase();
+    const clean = messages.slice(-200).map((m) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: (m.content || "").slice(0, 20000),
+      createdAt: Date.now(),
+    }));
+    const firstUser = clean.find((m) => m.role === "user")?.content || "Telegram bot";
+    await supabase.from("chat_sessions").upsert(
+      {
+        id: "tg-" + identity.tenantBotId,
+        title: ("Telegram: " + firstUser).slice(0, 120),
+        model: DEFAULT_MODEL_ID,
+        messages: clean,
+        updated_at: Date.now(),
+        user_id: identity.tenantOwnerId,
+      },
+      { onConflict: "id" }
+    );
+  } catch {
+    // history is a nicety; never break the reply over it
+  }
+}
+
 async function logChatUsage(identity: ChatIdentity, status: number, start: number): Promise<void> {
   if (!identity.ok || identity.kind !== "apikey") return;
   try {
     const supabase = getSupabase();
     await supabase.from("tra_api_logs").insert({
       key_id: identity.keyId,
-      user_id: identity.userId,
+      user_id: identity.tenantOwnerId || identity.userId,
       method: "POST",
       endpoint: "/api/chat",
       status_code: status,
@@ -277,6 +330,9 @@ export async function POST(req: NextRequest) {
           });
 
           void logChatUsage(identity, 200, started);
+          if (identity.kind === "apikey" && identity.tenantOwnerId) {
+            after(() => saveTenantSession(identity, messages));
+          }
           return new Response(stream, {
             status: 200,
             headers: {

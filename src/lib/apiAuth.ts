@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { hashApiKey } from "@/lib/security";
+import { resolveTenantBot } from "@/lib/telegramTenant";
 
 interface CachedKey {
   id: string;
@@ -14,6 +15,17 @@ interface CachedKey {
 const KEY_CACHE_TTL_MS = 30_000;
 const keyCache = new Map<string, CachedKey>();
 const rateWindow = new Map<string, { count: number; windowStart: number }>();
+
+/**
+ * A tenant Telegram bot calls the API with DOPIE's shared key plus
+ * `X-Tra-Bot: <handle>`. The key pays for the call (rate limits, latency log)
+ * but the usage is filed under the bot's owner, so admin sees the customer's
+ * bot activity on the customer's account instead of on admin's own.
+ */
+async function tenantOwnerId(req: NextRequest): Promise<string | null> {
+  const tenant = await resolveTenantBot(req);
+  return tenant?.ownerId || null;
+}
 
 export async function authenticateAndLog(req: NextRequest, endpoint: string) {
   const start = Date.now();
@@ -101,15 +113,19 @@ export async function authenticateAndLog(req: NextRequest, endpoint: string) {
   const authMs = Date.now() - start;
   console.log(`[apiAuth] ${endpoint} keyLookupMs=${keyLookupMs} rateLimitMs=${rateLimitMs} authMs=${authMs}`);
 
+  const tenantOwner = await tenantOwnerId(req);
+  const billedUserId = tenantOwner || apiKey.user_id;
+
   return {
     apiKey,
     authMs,
+    tenantOwnerId: tenantOwner,
     logSuccess: (statusCode: number) => {
       const logStart = Date.now();
       after(async () => {
         await supabase.from("tra_api_logs").insert({
           key_id: apiKey!.id,
-          user_id: apiKey!.user_id,
+          user_id: billedUserId,
           method: req.method,
           endpoint,
           status_code: statusCode,

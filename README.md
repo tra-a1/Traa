@@ -67,6 +67,32 @@ When someone talks to the Telegram bot, the bot reports their Telegram ID to
 shows the Telegram ID next to the DOPIE account. To link explicitly, the user
 sends `/username <dopie username>` in the bot's private chat.
 
+### Customer bots (invite flow)
+
+Admin can let someone else run "a bot like ours" without giving them an API key
+or any code:
+
+1. King panel → **Telegram Bots** → create an invite link
+   (`https://traa.cc.cd/connect/bot?invite=<code>`, one use by default, optional
+   expiry). Revoke it at any time.
+2. The customer opens the link, creates a DOPIE account there (or signs in) and
+   pastes the token they got from @BotFather.
+3. `/api/connect/bot` validates the token with Telegram `getMe`, points that
+   bot's webhook at `https://tra-telegram-bot.vercel.app/api/webhook?h=<handle>`
+   with a per-bot `secret_token` (`sha256(token)[:48]`), and stores the token
+   **encrypted** (AES-256-GCM, key derived from `SESSION_SECRET`) in
+   `telegram_bots` — it is never stored in clear and never returned by any API.
+4. Incoming updates on that bot: the webhook resolves `?h=<handle>` through
+   `GET /api/telegram/bot?handle=...&secret=<WEBHOOK_SECRET>` (so tenant bots
+   need no env var of their own) and answers with DOPIE's shared key,
+   sending `X-Tra-Bot: <handle>` on `/api/chat`, `/api/mcp` and
+   `/api/telegram/link`. Those routes then file the API log, the Telegram
+   identity link and the chat session under the **bot owner's** account, so
+   admin sees everything in the King panel exactly like any other account.
+
+Tables: `telegram_bots` (owner, handle, encrypted token, username, status) and
+`bot_invites` (code, max_uses, uses, expires_at, revoked).
+
 ### Security model (important)
 
 - `/api/chat` requires a signed-in session cookie **or** a TRA API key

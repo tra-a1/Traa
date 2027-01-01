@@ -45,6 +45,21 @@ src/requirements.txt     no third-party dependencies
 Only `api/webhook.py` (at `src/api/webhook.py` in this folder) and `requirements.txt`
 are uploaded to Vercel; keep this folder in sync with what is deployed.
 
+## Tenant bots (`?h=<handle>`)
+
+The same webhook also serves customer bots created through an admin invite link
+(`https://traa.cc.cd/connect/bot?invite=<code>`). Their webhook URL is
+`https://tra-telegram-bot.vercel.app/api/webhook?h=<handle>` with per-bot
+`secret_token = sha256(bot_token)[:48]`.
+
+- The raw token is never in this project or its URL: the webhook asks
+  `GET https://traa.cc.cd/api/telegram/bot?handle=<handle>&secret=<WEBHOOK_SECRET>`
+  for it once per update (the lookup endpoint is 404 for anything else).
+- Tenant bots have no `TRA_API_KEY` of their own. They answer with the shared
+  key and send `X-Tra-Bot: <handle>`, so usage, Telegram links and the chat
+  session land on the bot owner's DOPIE account (and in the King panel).
+- Self-serve `/setup` / pasting another bot token is refused on a tenant bot.
+
 ## Commands
 
 `/start`, `/help`, `/id`, `/status`, `/clear`, `/ai` — any other text message is

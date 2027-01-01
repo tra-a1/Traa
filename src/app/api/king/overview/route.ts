@@ -29,6 +29,7 @@ export async function GET() {
     logs,
     mcpServers,
     khmerWords,
+    telegramBots,
   ] = await Promise.all([
     countOf(supabase.from("tra_api_users").select("id", { count: "exact", head: true })),
     countOf(
@@ -55,6 +56,7 @@ export async function GET() {
     countOf(supabase.from("tra_api_logs").select("id", { count: "exact", head: true })),
     countOf(supabase.from("tra_mcp_servers").select("id", { count: "exact", head: true })),
     countOf(supabase.from("khmer_words").select("id", { count: "exact", head: true })),
+    countOf(supabase.from("telegram_bots").select("id", { count: "exact", head: true })),
   ]);
 
   const { data: recentLogs } = await supabase
@@ -75,6 +77,7 @@ export async function GET() {
       logs,
       mcpServers,
       khmerWords,
+      telegramBots,
     },
     recentLogs: recentLogs || [],
   });

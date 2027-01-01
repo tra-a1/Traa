@@ -5,7 +5,7 @@ import { requireAdmin } from "@/lib/adminGuard";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type ActivityKind = "chat" | "memory" | "key" | "telegram" | "word" | "api" | "session" | "user";
+type ActivityKind = "chat" | "memory" | "key" | "telegram" | "word" | "api" | "session" | "user" | "bot";
 
 interface ActivityItem {
   id: string;
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
 
   const supabase = getSupabase();
 
-  const [logs, memories, keys, telegram, words, sessions, users] = await Promise.all([
+  const [logs, memories, keys, telegram, words, sessions, users, bots] = await Promise.all([
     supabase
       .from("tra_api_logs")
       .select(
@@ -91,6 +91,13 @@ export async function GET(req: NextRequest) {
     supabase
       .from("tra_api_users")
       .select("id, username, user_code, email, name, role, is_active, created_at")
+      .order("created_at", { ascending: false })
+      .limit(LIMIT_PER_SOURCE),
+    supabase
+      .from("telegram_bots")
+      .select(
+        "id, handle, bot_username, label, status, created_at, last_seen_at, owner:tra_api_users!telegram_bots_owner_id_fkey(username, user_code, email, name)"
+      )
       .order("created_at", { ascending: false })
       .limit(LIMIT_PER_SOURCE),
   ]);
@@ -190,6 +197,20 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  for (const row of (bots.data || []) as Record<string, unknown>[]) {
+    const o = ownerOf(row);
+    items.push({
+      id: "bot:" + String(row.id),
+      kind: "bot",
+      title: "Telegram bot " + (row.bot_username ? "@" + String(row.bot_username) : String(row.label || row.handle || "")),
+      detail:
+        "ម្ចាស់ " + who(o.username, o.email, o.name) +
+        " · " + String(row.status || "active"),
+      who: who(o.username, o.email, o.name),
+      at: String(row.last_seen_at || row.created_at || ""),
+    });
+  }
+
   const filtered = kindFilter ? items.filter((i) => i.kind === kindFilter) : items;
   filtered.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 
@@ -200,6 +221,6 @@ export async function GET(req: NextRequest) {
     items: filtered.slice(0, limit),
     total: filtered.length,
     counts,
-    kinds: ["user", "api", "chat", "memory", "key", "telegram", "session", "word"],
+    kinds: ["user", "api", "chat", "memory", "key", "telegram", "session", "word", "bot"],
   });
 }
