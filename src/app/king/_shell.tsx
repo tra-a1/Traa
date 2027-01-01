@@ -284,6 +284,13 @@ export function KingShell({
               <p className="truncate text-[11px] text-neutral-500">{meta?.desc}</p>
             </div>
             <Link
+              href="/platform"
+              target="_blank"
+              className="hidden shrink-0 rounded-xl border border-neutral-200 px-3 py-1.5 text-[11px] font-medium text-neutral-600 hover:bg-neutral-50 md:inline-flex"
+            >
+              Platform ↗
+            </Link>
+            <Link
               href="/"
               className="hidden shrink-0 rounded-xl border border-neutral-200 px-3 py-1.5 text-[11px] font-medium text-neutral-600 hover:bg-neutral-50 sm:inline-flex"
             >

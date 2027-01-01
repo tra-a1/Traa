@@ -545,10 +545,14 @@ export function ChatApp() {
       >
         {/* Top Section: DOPIE Logo & Brand */}
         <div className="flex items-center justify-between px-5 py-5">
-          <div className="flex items-center gap-3">
+          <Link
+            href="/platform"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-3"
+          >
             <TraLogo size={32} />
             <span className="text-lg font-bold tracking-tight text-black">DOPIE</span>
-          </div>
+          </Link>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
