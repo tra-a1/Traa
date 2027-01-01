@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bell,
   ChevronRight,
+  Crown,
   Cpu,
   Database,
   FileText,
@@ -149,6 +150,7 @@ export default function SettingsPage() {
       items: [
         { id: "mcp", label: "MCP Connections", icon: <Plug className="h-4 w-4" />, href: "/mcp" },
         { id: "apikeys", label: "API Keys", icon: <Key className="h-4 w-4" />, href: "/apikey" },
+        { id: "king", label: "King Control (Admin)", icon: <Crown className="h-4 w-4" />, href: "/king" },
       ],
     },
     {
