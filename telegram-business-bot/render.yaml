@@ -1,0 +1,41 @@
+services:
+  # Option A — Web Service (free tier). Ping /health every 5 minutes so Render
+  # does not put the service to sleep.
+  - type: web
+    name: tg-business-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.5
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: DB_PATH
+        value: /opt/render/project/src/bot.db
+
+  # Option B — Background Worker (never sleeps, paid). Uncomment to use.
+  # - type: worker
+  #   name: tg-business-bot-worker
+  #   runtime: python
+  #   plan: starter
+  #   buildCommand: pip install -r requirements.txt
+  #   startCommand: python main.py
+  #   envVars:
+  #     - key: BOT_TOKEN
+  #       sync: false
+  #     - key: OWNER_ID
+  #       sync: false
+  #     - key: OPENAI_API_KEY
+  #       sync: false
