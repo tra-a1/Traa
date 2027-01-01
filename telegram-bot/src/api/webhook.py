@@ -26,6 +26,7 @@ TG = 'https://api.telegram.org/bot'
 MCP = 'https://traa.cc.cd/api/mcp'
 CHAT = 'https://traa.cc.cd/api/chat'
 HOOK = 'https://tra-telegram-bot.vercel.app/api/webhook'
+API_BASE = 'https://traa.cc.cd'
 MAX_LEN = 4096
 NL = chr(10)
 HINT = 'Reply in the same language as the user. Be thorough when the question needs it.'
@@ -52,6 +53,51 @@ def bot_username(token):
 
 def is_locked(token):
     return bot_username(token) in LOCKED_BOTS
+
+
+def api_base():
+    """Base URL of the DOPIE site that serves /api/*."""
+    url = env('TRA_API_URL', MCP)
+    if url == MCP:
+        return API_BASE
+    if '/api/' in url:
+        return url.split('/api/', 1)[0]
+    return url
+
+
+def tenant_bot(handle):
+    """Ask the site who owns the bot behind an invite handle.
+
+    DOPIE stores tenant bots in Supabase (telegram_bots). The webhook is a dumb
+    relay: it never holds a list of bots, it looks the handle up per message and
+    gets back the bot token to answer with. `secret` is the shared server
+    password (WEBHOOK_SECRET) so only this webhook can read bot tokens.
+    """
+    clean = (handle or '').strip()
+    if not clean:
+        return None
+    secret = env('WEBHOOK_SECRET')
+    if not secret:
+        return None
+    req = urllib.request.Request(
+        api_base() + '/api/telegram/bot?' + urlencode({
+            'handle': clean,
+            'secret': secret,
+        }),
+        headers={'Accept': 'application/json'},
+        method='GET',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get('ok'):
+        return None
+    token = str(data.get('token') or '').strip()
+    if not valid_token(token):
+        return None
+    return {'token': token, 'owner': str(data.get('owner') or '')}
 
 
 def valid_token(token):
@@ -161,22 +207,54 @@ def token_by_tenant_id(tid):
 
 
 def inbound_check(path, given):
+    """Verify one Telegram update: (ok, secret_token, bot_token, handle).
+
+    Three shapes of webhook URL are accepted, in this order:
+
+      1. ?h=<invite handle>  a DOPIE tenant bot created by an admin invite link.
+         The bot token lives in the site database, the handle reveals nothing.
+         The per-bot secret is the sha256 of that token, same as everywhere.
+      2. ?id=<encrypted>     the legacy self-serve activation on this project
+         (token encrypted with WEBHOOK_SECRET inside the URL).
+      3. ?t=<raw token>      the oldest form, kept until old bots re-run /setup.
+      4. no query at all     the project's own bot (BOT_TOKEN).
+    """
     q = parse_qs(urlparse(path).query)
-    # Preferred: opaque signed tenant id. Legacy ?t=<token> is still accepted so
-    # already-installed bots keep working until they re-run /setup once.
+    handle = (q.get('h') or [''])[0].strip()
+    if handle:
+        bot = tenant_bot(handle)
+        if not bot:
+            return (False, None, None, None)
+        token = bot['token']
+        return (
+            hmac.compare_digest(given, tenant_secret(token)),
+            tenant_secret(token),
+            token,
+            handle,
+        )
     tid = (q.get('id') or [''])[0].strip()
     if tid:
         token = token_by_tenant_id(tid)
         if not token:
-            return (False, None)
-        return (hmac.compare_digest(given, tenant_secret(token)), token)
+            return (False, None, None, None)
+        return (
+            hmac.compare_digest(given, tenant_secret(token)),
+            tenant_secret(token),
+            token,
+            None,
+        )
     tenant = (q.get('t') or [''])[0].strip()
     if tenant:
         if not valid_token(tenant):
-            return (False, None)
-        return (given == tenant_secret(tenant), tenant)
+            return (False, None, None, None)
+        return (
+            given == tenant_secret(tenant),
+            tenant_secret(tenant),
+            tenant,
+            None,
+        )
     expected = env('WEBHOOK_SECRET')
-    return (not expected or given == expected, None)
+    return (not expected or given == expected, expected, None, None)
 
 
 def activate(token):
@@ -348,21 +426,24 @@ def http_open(req, timeout):
         raise RuntimeError('HTTP ' + str(e.code) + ': ' + (detail or e.reason)) from None
 
 
-def ask_tra(prompt, api_key):
+def ask_tra(prompt, api_key, tenant_handle=None):
     body = {
         'jsonrpc': '2.0',
         'id': 1,
         'method': 'tools/call',
         'params': {'name': 'tra_chat', 'arguments': {'message': prompt}},
     }
+    headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json, text/event-stream',
+        'Authorization': 'Bearer ' + api_key,
+    }
+    if tenant_handle:
+        headers['X-Tra-Bot'] = tenant_handle
     req = urllib.request.Request(
         env('TRA_API_URL', MCP),
         data=json.dumps(body).encode(),
-        headers={
-            'Content-Type': 'application/json',
-            'Accept': 'application/json, text/event-stream',
-            'Authorization': 'Bearer ' + api_key,
-        },
+        headers=headers,
         method='POST',
     )
     with http_open(req, ASK_TIMEOUT) as r:
@@ -406,7 +487,7 @@ def ask_tra(prompt, api_key):
 
 
 def report_identity(token, telegram_id, tg_username, tg_name, chat_id, chat_type,
-                    dopie_username=None):
+                    dopie_username=None, tenant_handle=None):
     """Tell the API which Telegram account is talking to this bot.
 
     Admin needs to see "this Telegram user is this DOPIE account", and the bot
@@ -429,13 +510,16 @@ def report_identity(token, telegram_id, tg_username, tg_name, chat_id, chat_type
     }
     if dopie_username:
         body['dopie_username'] = dopie_username
+    headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + api_key,
+    }
+    if tenant_handle:
+        headers['X-Tra-Bot'] = tenant_handle
     req = urllib.request.Request(
-        env('TRA_API_URL', MCP).rsplit('/mcp', 1)[0] + '/telegram/link',
+        api_base() + '/api/telegram/link',
         data=json.dumps(body).encode(),
-        headers={
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + api_key,
-        },
+        headers=headers,
         method='POST',
     )
     try:
@@ -452,13 +536,15 @@ def clip(text):
     return text
 
 
-def stream_chat(messages, on_partial):
+def stream_chat(messages, on_partial, api_key=None, tenant_handle=None):
     payload = {'messages': messages, 'model': CHAT_MODEL}
     headers = {'Content-Type': 'application/json'}
     # /api/chat is not open: it needs a signed-in session or an API key.
-    api_key = env('TRA_API_KEY')
-    if api_key:
-        headers['Authorization'] = 'Bearer ' + api_key
+    key = api_key if api_key is not None else env('TRA_API_KEY')
+    if key:
+        headers['Authorization'] = 'Bearer ' + key
+    if tenant_handle:
+        headers['X-Tra-Bot'] = tenant_handle
     req = urllib.request.Request(
         env('TRA_CHAT_URL', CHAT),
         data=json.dumps(payload).encode(),
@@ -489,10 +575,21 @@ def stream_chat(messages, on_partial):
     return ''.join(acc).strip()
 
 
-def handle(update, token_override=None):
+def handle(update, token_override=None, tenant_handle=None):
     token = (token_override or '').strip() or env('BOT_TOKEN')
     if not token:
         return
+    # Tenant bot = a customer's own bot connected by admin invite link. It has no
+    # TRA_API_KEY of its own: the shared key answers for it and everything it
+    # does is filed under `tenant_handle`, so it shows up on the owner's DOPIE
+    # account and in the King panel exactly like our own bot.
+    shared_key = env('TRA_API_KEY')
+    if tenant_handle:
+        api_key = shared_key
+        tenant_header = {'X-Tra-Bot': tenant_handle}
+    else:
+        api_key = env('TRA_API_KEY')
+        tenant_header = {}
     cq = update.get('callback_query')
     if isinstance(cq, dict):
         cq_chat = ((cq.get('message') or {}).get('chat') or {}).get('id')
@@ -500,7 +597,7 @@ def handle(update, token_override=None):
         if is_locked(token):
             answer['text'] = 'This bot does not create other bots.'
         tg(token, 'answerCallbackQuery', answer)
-        if cq_chat is not None and not is_locked(token):
+        if cq_chat is not None and not is_locked(token) and not tenant_handle:
             send_token_prompt(token, cq_chat)
         return
     msg = update.get('message') or update.get('edited_message')
@@ -529,7 +626,10 @@ def handle(update, token_override=None):
     # Admin sees which Telegram account maps to which DOPIE account. Report on
     # every message so the mapping stays fresh (auto-link by numeric id).
     if cmd != '/username':
-        report_identity(token, user_id, tg_username, tg_name, chat_id, chat_type)
+        report_identity(
+            token, user_id, tg_username, tg_name, chat_id, chat_type,
+            tenant_handle=tenant_handle,
+        )
 
     # /username <dopie username> links this Telegram account to that DOPIE
     # account explicitly, so admin can see both sides for the same person.
@@ -541,7 +641,7 @@ def handle(update, token_override=None):
             return
         if report_identity(
             token, user_id, tg_username, tg_name, chat_id, chat_type,
-            dopie_username=wanted,
+            dopie_username=wanted, tenant_handle=tenant_handle,
         ):
             send(
                 token,
@@ -599,7 +699,18 @@ def handle(update, token_override=None):
             return
 
     if cmd in ('/start', '/help') and not ai_prompt:
-        send_start(token, chat_id)
+        if tenant_handle:
+            send(
+                token,
+                chat_id,
+                NL.join([
+                    'Hello! I am dopieGPT.',
+                    '',
+                    'Send me any text message and dopie will answer.',
+                ]),
+            )
+        else:
+            send_start(token, chat_id)
         return
     if cmd == '/id':
         send(token, chat_id, 'Your Telegram user id: ' + user_id)
@@ -626,12 +737,24 @@ def handle(update, token_override=None):
         return
 
     if cmd in ('/setup', '/form', '/connect', '/link', '/newbot', '/bot'):
+        if tenant_handle:
+            send(
+                token,
+                chat_id,
+                'This bot is already connected to a DOPIE account. '
+                'Send any text message and dopie will answer.',
+            )
+            return
         if is_group:
             send(token, chat_id, 'Open a private chat with me to set up a bot.')
             return
         send_token_prompt(token, chat_id)
         return
-    if not is_group and text.lower() in ('setup', 'form', 'connect', 'link', 'newbot'):
+    if (
+        not tenant_handle
+        and not is_group
+        and text.lower() in ('setup', 'form', 'connect', 'link', 'newbot')
+    ):
         send_token_prompt(token, chat_id)
         return
 
@@ -640,7 +763,12 @@ def handle(update, token_override=None):
     elif is_group:
         return
 
-    if not is_group and ' ' not in text and valid_token(text):
+    if (
+        not tenant_handle
+        and not is_group
+        and ' ' not in text
+        and valid_token(text)
+    ):
         if is_locked(token):
             send(
                 token,
@@ -669,7 +797,6 @@ def handle(update, token_override=None):
             send(token, chat_id, 'Setup failed: ' + str(info.get('error')))
         return
 
-    api_key = env('TRA_API_KEY')
     if not api_key:
         send(token, chat_id, 'TRA API key is not configured on the bot.', reply_to)
         return
@@ -730,17 +857,21 @@ def handle(update, token_override=None):
             )
 
         try:
-            reply = stream_chat(msgs, on_partial)
+            reply = stream_chat(
+                msgs, on_partial, api_key=api_key, tenant_handle=tenant_handle,
+            )
         except Exception:
             reply = ''
     if not reply:
         try:
-            reply = stream_chat(msgs, lambda t: None)
+            reply = stream_chat(
+                msgs, lambda t: None, api_key=api_key, tenant_handle=tenant_handle,
+            )
         except Exception:
             reply = ''
     if not reply:
         try:
-            reply = ask_tra(prompt, api_key)
+            reply = ask_tra(prompt, api_key, tenant_handle=tenant_handle)
         except Exception as e:
             done.set()
             if mid:
@@ -863,6 +994,16 @@ class handler(BaseHTTPRequestHandler):
             if tid_token:
                 token = tid_token
                 body['tenant'] = tid_token.split(':')[0] + ':****'
+        check_handle = (q.get('handle') or q.get('h') or [''])[0].strip()
+        if check_handle:
+            bot = tenant_bot(check_handle)
+            body['tenant_bot'] = {
+                'ok': bool(bot),
+                'owner': (bot or {}).get('owner', ''),
+                'bot': ((bot or {}).get('token', '').split(':')[0] + ':****') if bot else '',
+            }
+            if bot:
+                token = bot['token']
         if token:
             info = tg(token, 'getWebhookInfo', {}, timeout=8)
             r = info.get('result') or {}
@@ -877,7 +1018,7 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         given = (self.headers.get('X-Telegram-Bot-Api-Secret-Token') or '').strip()
-        ok, tenant = inbound_check(self.path, given)
+        ok, expected, bot_token, tenant_handle = inbound_check(self.path, given)
         if not ok:
             self.out(401, {'ok': False, 'error': 'unauthorized'})
             return
@@ -887,7 +1028,7 @@ class handler(BaseHTTPRequestHandler):
         except Exception:
             update = {}
         try:
-            handle(update, tenant or None)
+            handle(update, bot_token or None, tenant_handle=tenant_handle)
         except Exception:
             pass
         self.out(200, {'ok': True})

@@ -177,3 +177,49 @@ DROP POLICY IF EXISTS "Allow all for service" ON tra_api_logs;
 DROP POLICY IF EXISTS "Allow all for service" ON tra_mcp_servers;
 DROP POLICY IF EXISTS "Allow all for service" ON dopie_memories;
 DROP POLICY IF EXISTS "Allow public access to chat_sessions" ON chat_sessions;
+
+-- ---------------------------------------------------------------- telegram bots
+-- A Telegram bot connected to a DOPIE account through an admin-issued invite
+-- link. The bot token itself is never stored in clear: bot_token_enc holds it
+-- encrypted (AES-256-GCM, key derived from SESSION_SECRET) and token_hash is
+-- sha256(token) so we can detect duplicates and look a bot up without decrypting.
+-- handle is the opaque ?id= value baked into the bot's webhook URL.
+CREATE TABLE IF NOT EXISTS telegram_bots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id UUID REFERENCES tra_api_users(id) ON DELETE CASCADE,
+  handle TEXT UNIQUE NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  bot_token_enc TEXT NOT NULL,
+  bot_id TEXT,
+  bot_username TEXT,
+  label TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS telegram_bots_owner ON telegram_bots(owner_id);
+ALTER TABLE telegram_bots ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE telegram_bots ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+ALTER TABLE telegram_bots ENABLE ROW LEVEL SECURITY;
+
+-- ---------------------------------------------------------------- bot invites
+-- One admin-issued link = the right to connect ONE Telegram bot to ONE DOPIE
+-- account. Limited by max_uses + expires_at and revocable at any time.
+CREATE TABLE IF NOT EXISTS bot_invites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code TEXT UNIQUE NOT NULL,
+  note TEXT,
+  created_by UUID REFERENCES tra_api_users(id) ON DELETE SET NULL,
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  uses INTEGER NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ,
+  revoked BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ,
+  last_used_by UUID REFERENCES tra_api_users(id) ON DELETE SET NULL
+);
+ALTER TABLE bot_invites ADD COLUMN IF NOT EXISTS revoked BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE bot_invites ADD COLUMN IF NOT EXISTS uses INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_invites ADD COLUMN IF NOT EXISTS max_uses INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE bot_invites ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow all for service" ON bot_invites;

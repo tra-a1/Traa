@@ -20,10 +20,17 @@ export default function AuthForm({
   defaultMode = "login",
   redirectIfSignedIn = false,
   compact = false,
+  stayOnPage = false,
 }: {
   defaultMode?: "login" | "signup";
   redirectIfSignedIn?: boolean;
   compact?: boolean;
+  /**
+   * After a successful login/signup, reload the current URL instead of going
+   * to /apikey/dashboard. Used by pages that must keep their query string
+   * (e.g. /connect/bot?invite=... must not lose the invite).
+   */
+  stayOnPage?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -78,13 +85,20 @@ export default function AuthForm({
         return;
       }
       // New accounts get an auto-generated 8-char ID; show it once, then go in.
+      const go = () => {
+        if (stayOnPage) {
+          window.location.reload();
+        } else {
+          router.push(nextPath);
+        }
+      };
       const code = data?.user?.user_code;
       if (mode === "signup" && code) {
         setNewCode(String(code));
-        window.setTimeout(() => router.push(nextPath), 1800);
+        window.setTimeout(go, 1800);
         return;
       }
-      router.push(nextPath);
+      go();
     } catch {
       setError("Network error. Please try again.");
     } finally {
