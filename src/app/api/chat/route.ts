@@ -1,10 +1,14 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
   createGeminiClient,
   getGeminiApiKeys,
   isRotatableError,
   SYSTEM_INSTRUCTION,
 } from "@/lib/gemini";
+import { getSupabase } from "@/lib/supabase";
+import { hashApiKey, getSessionUser } from "@/lib/security";
+import { createLimiter, clientIp } from "@/lib/rateLimit";
+import { DEFAULT_MODEL_ID, modelCandidates } from "@/lib/models";
 
 export const runtime = "nodejs";
 // Allow long streams (up to 10000 output tokens) without the platform cutting them off.
@@ -12,6 +16,12 @@ export const maxDuration = 60;
 
 // Output budget per reply: up to 10000 tokens.
 const MAX_OUTPUT_TOKENS = 10000;
+
+// Hard payload guard: the browser sends the whole conversation, so this is the
+// single ceiling for the request body (messages + inline images).
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+// Attachments are only carried on the latest user turn and must stay small.
+const MAX_ATTACHMENT_BYTES = 1.5 * 1024 * 1024;
 
 interface IncomingAttachment {
   name: string;
@@ -25,68 +35,182 @@ interface IncomingMessage {
   attachments?: IncomingAttachment[];
 }
 
-const ALLOWED_MODELS = new Set([
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-pro",
-  "gemini-3.5-flash-lite",
-]);
+// Only the newest turn may carry images/files. Older turns keep their text, so
+// a long conversation can never resend gigabytes of base64 on every request.
+function stripStaleAttachments(messages: IncomingMessage[]): IncomingMessage[] {
+  const lastUserIdx = messages.reduce(
+    (acc, m, i) => (m.role === "user" ? i : acc),
+    -1
+  );
+  return messages.map((m, i) => {
+    if (!m.attachments || m.attachments.length === 0) return m;
+    if (i !== lastUserIdx) return { ...m, attachments: undefined };
+    return m;
+  });
+}
 
-const chatRateMap = new Map<string, { count: number; resetAt: number }>();
+function estimateBytes(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value), "utf8");
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+
+const chatLimiter = createLimiter(20, 60_000);
+
+type ChatSessionIdentity = { ok: true; kind: "session"; userId: string; email: string; name: string };
+type ChatKeyIdentity = { ok: true; kind: "apikey"; userId: string; keyId: string };
+type ChatIdentity = ChatSessionIdentity | ChatKeyIdentity | { ok: false; response: Response };
+
+/**
+ * /api/chat used to be fully public: anyone could burn the Gemini quota.
+ * It now requires either a signed-in session cookie or a valid TRA API key
+ * (Authorization: Bearer tra_live_...). Disabled accounts and revoked keys are
+ * rejected.
+ */
+async function identify(req: NextRequest): Promise<ChatIdentity> {
+  const auth = req.headers.get("authorization") || "";
+  const rawKey = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+
+  if (rawKey) {
+    const supabase = getSupabase();
+    const keyHash = hashApiKey(rawKey);
+    const { data } = await supabase
+      .from("tra_api_keys")
+      .select(
+        "id, user_id, status, owner:tra_api_users!tra_api_keys_user_id_fkey(is_active)"
+      )
+      .eq("key_hash", keyHash)
+      .single();
+
+    const owner = (data as { owner?: unknown } | null)?.owner;
+    const ownerRow = Array.isArray(owner) ? owner[0] : owner;
+    const active = (ownerRow as { is_active?: boolean } | undefined)?.is_active !== false;
+
+    if (!data || data.status !== "active" || !active) {
+      return {
+        ok: false,
+        response: Response.json({ error: "Invalid or revoked API key" }, { status: 403 }),
+      };
+    }
+    return { ok: true, kind: "apikey", userId: data.user_id, keyId: data.id };
+  }
+
+  const session = await getSessionUser();
+  if (session) {
+    return { ok: true, kind: "session", userId: session.userId, email: session.email, name: session.name };
+  }
+
+  return {
+    ok: false,
+    response: Response.json({ error: "Sign in or use an API key to chat." }, { status: 401 }),
+  };
+}
+
+async function loadMemory(identity: ChatIdentity): Promise<string[]> {
+  if (!identity.ok || identity.kind !== "session") return [];
+  try {
+    const supabase = getSupabase();
+    const { data } = await supabase
+      .from("dopie_memories")
+      .select("fact")
+      .eq("profile_name", identity.email)
+      .order("created_at", { ascending: false })
+      .limit(12);
+    return (data || []).map((r: { fact?: string }) => r.fact || "").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function logChatUsage(identity: ChatIdentity, status: number, start: number): Promise<void> {
+  if (!identity.ok || identity.kind !== "apikey") return;
+  try {
+    const supabase = getSupabase();
+    await supabase.from("tra_api_logs").insert({
+      key_id: identity.keyId,
+      user_id: identity.userId,
+      method: "POST",
+      endpoint: "/api/chat",
+      status_code: status,
+      latency_ms: Date.now() - start,
+    });
+  } catch {
+    // logging must never break the reply
+  }
+}
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const now = Date.now();
-  const entry = chatRateMap.get(ip);
-  if (entry && now < entry.resetAt) {
-    if (entry.count >= 20) {
-      return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in a minute." }), { status: 429 });
-    }
-    entry.count++;
-  } else {
-    chatRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+  const started = Date.now();
+  const identity = await identify(req);
+  if (!identity.ok) return identity.response;
+
+  const ip = clientIp(req);
+  const limited = chatLimiter(identity.kind === "session" ? identity.userId : ip);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded. Try again in a minute." },
+      { status: 429, headers: { "Retry-After": String(limited.retryAfterSeconds) } }
+    );
   }
+
   const contentLength = Number(req.headers.get("content-length") || 0);
-  if (contentLength > 2 * 1024 * 1024) {
-    return new Response(JSON.stringify({ error: "Payload too large (max 2MB)." }), { status: 413 });
+  if (contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: "Payload too large (max 2MB)." }, { status: 413 });
   }
+
   try {
     const body = await req.json();
-    const messages: IncomingMessage[] = Array.isArray(body?.messages) ? body.messages : [];
-    const requestedModel = typeof body?.model === "string" ? body.model : "gemini-3.5-flash-lite";
-    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.5-flash-lite";
-
-    if (messages.length === 0) {
-      return new Response(JSON.stringify({ error: "No messages provided." }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
+    if (estimateBytes(body) > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: "Payload too large (max 2MB)." }, { status: 413 });
     }
+
+    const rawMessages: IncomingMessage[] = Array.isArray(body?.messages) ? body.messages : [];
+    if (rawMessages.length === 0) {
+      return NextResponse.json({ error: "No messages provided." }, { status: 400 });
+    }
+
+    const messages = stripStaleAttachments(rawMessages);
+
+    // Validate attachment size up front instead of shipping it to Gemini.
+    for (const m of messages) {
+      if (!m.attachments) continue;
+      for (const att of m.attachments) {
+        if (!att?.data || !att?.mimeType) continue;
+        const bytes = Math.ceil((att.data.length * 3) / 4);
+        if (bytes > MAX_ATTACHMENT_BYTES) {
+          return NextResponse.json(
+            { error: `Attachment "${att.name || "file"}" is too large (max 1.5MB).` },
+            { status: 413 }
+          );
+        }
+      }
+    }
+
+    const requestedModel = typeof body?.model === "string" ? body.model : DEFAULT_MODEL_ID;
+    const candidates = modelCandidates(requestedModel);
 
     const apiKeys = getGeminiApiKeys();
     if (apiKeys.length === 0) {
-      return new Response(
-        JSON.stringify({
-          error:
-            "AI service is not configured. Please set API keys in server environment variables.",
-        }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
+      return NextResponse.json(
+        { error: "AI service is not configured. Please set API keys in server environment variables." },
+        { status: 500 }
       );
     }
 
+    const memoryFacts = await loadMemory(identity);
+    const systemInstruction = memoryFacts.length
+      ? `${SYSTEM_INSTRUCTION}\n\nThings the user asked you to remember:\n${memoryFacts.map((f) => `- ${f}`).join("\n")}`
+      : SYSTEM_INSTRUCTION;
+
     const contents = messages.map((m) => {
-      const parts: Array<
-        { text: string } | { inlineData: { mimeType: string; data: string } }
-      > = [];
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
       if (m.attachments && m.attachments.length > 0) {
         for (const att of m.attachments) {
           if (att.data && att.mimeType) {
-            parts.push({
-              inlineData: {
-                mimeType: att.mimeType,
-                data: att.data,
-              },
-            });
+            parts.push({ inlineData: { mimeType: att.mimeType, data: att.data } });
           }
         }
       }
@@ -97,36 +221,23 @@ export async function POST(req: NextRequest) {
         parts.push({ text: " " });
       }
 
-      return {
-        role: m.role === "assistant" ? "model" : "user",
-        parts,
-      };
+      return { role: m.role === "assistant" ? "model" : "user", parts };
     });
 
     let lastError: unknown = null;
-
-    const fallbackModels = Array.from(
-      new Set([
-        model,
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite",
-      ])
-    );
 
     for (let i = 0; i < apiKeys.length; i++) {
       const key = apiKeys[i];
       const ai = createGeminiClient(key);
       let shouldTryNextKey = false;
 
-      for (const candidateModel of fallbackModels) {
+      for (const candidateModel of candidates) {
         try {
           const responseStream = await ai.models.generateContentStream({
             model: candidateModel,
             contents,
             config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
+              systemInstruction,
               maxOutputTokens: MAX_OUTPUT_TOKENS,
             },
           });
@@ -151,6 +262,7 @@ export async function POST(req: NextRequest) {
             },
           });
 
+          void logChatUsage(identity, 200, started);
           return new Response(stream, {
             status: 200,
             headers: {
@@ -168,11 +280,7 @@ export async function POST(req: NextRequest) {
           if (isModelNotFound) {
             continue;
           }
-          if (isRotatableError(err)) {
-            shouldTryNextKey = true;
-            break;
-          }
-          shouldTryNextKey = true;
+          shouldTryNextKey = isRotatableError(err);
           break;
         }
       }
@@ -180,19 +288,14 @@ export async function POST(req: NextRequest) {
       if (shouldTryNextKey && i < apiKeys.length - 1) {
         continue;
       }
+      if (shouldTryNextKey) break;
     }
 
-    const message =
-      lastError instanceof Error ? lastError.message : "All AI service keys failed.";
-    return new Response(JSON.stringify({ error: message }), {
-      status: 502,
-      headers: { "Content-Type": "application/json" },
-    });
+    const message = lastError instanceof Error ? lastError.message : "All AI service keys failed.";
+    void logChatUsage(identity, 502, started);
+    return NextResponse.json({ error: message }, { status: 502 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid request.";
-    return new Response(JSON.stringify({ error: message }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

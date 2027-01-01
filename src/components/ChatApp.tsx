@@ -72,6 +72,9 @@ export function ChatApp() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [onboardingName, setOnboardingName] = useState("");
+  // null = still checking, false = signed out (chatting is blocked server-side)
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [memoryFacts, setMemoryFacts] = useState<string[]>([]);
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [hydrated, setHydrated] = useState(false);
@@ -83,45 +86,167 @@ export function ChatApp() {
   const filesInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as ChatSession[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          if (parsed[0].messages.length === 0) {
-            setSessions(parsed);
-            setActiveId(parsed[0].id);
-          } else {
-            const fresh = createNewSession();
-            setSessions([fresh, ...parsed]);
-            setActiveId(fresh.id);
+    let cancelled = false;
+
+    const loadLocal = (): ChatSession[] => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as ChatSession[];
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return [];
+    };
+
+    const boot = async () => {
+      // 1) Who is signed in? /api/chat requires a session, so this gates sending.
+      let meId: string | null = null;
+      try {
+        const res = await fetch("/api/auth/me");
+        if (res.ok) {
+          const data = await res.json();
+          meId = data?.user?.userId || null;
+          setSignedIn(Boolean(meId));
+        } else {
+          setSignedIn(false);
+        }
+      } catch {
+        setSignedIn(false);
+      }
+
+      if (cancelled) return;
+
+      // 2) Load durable sessions from the server when signed in.
+      let remote: ChatSession[] = [];
+      if (meId) {
+        try {
+          const res = await fetch("/api/sessions");
+          if (res.ok) {
+            const data = await res.json();
+            remote = (data.sessions || []).map((row: Record<string, unknown>) => ({
+              id: String(row.id),
+              title: String(row.title || "New Chat"),
+              model: String(row.model || GEMINI_MODELS[0].id),
+              messages: Array.isArray(row.messages) ? (row.messages as ChatMessage[]) : [],
+              updatedAt: Number(row.updated_at) || Date.now(),
+            }));
           }
-          if (!localStorage.getItem("dopie_profile")) {
-      setNeedsOnboarding(true);
-    }
-    setHydrated(true);
-          return;
+        } catch {
+          // offline: fall back to localStorage only
         }
       }
-    } catch {
-      // ignore storage errors
-    }
-    const initial = createNewSession();
-    setSessions([initial]);
-    setActiveId(initial.id);
-    setHydrated(true);
+
+      if (cancelled) return;
+
+      const local = loadLocal();
+      const byId = new Map<string, ChatSession>();
+      for (const s of [...local, ...remote]) {
+        const prev = byId.get(s.id);
+        if (!prev || (s.updatedAt || 0) > (prev.updatedAt || 0)) byId.set(s.id, s);
+      }
+      const merged = Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+      // 3) Load saved memory facts (only the server copy is durable).
+      if (meId) {
+        try {
+          const res = await fetch("/api/memory");
+          if (res.ok) {
+            const data = await res.json();
+            const facts = (data.memories || [])
+              .map((m: { fact?: string }) => m.fact || "")
+              .filter(Boolean);
+            if (!cancelled) setMemoryFacts(facts);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (cancelled) return;
+
+      if (!localStorage.getItem("dopie_profile")) {
+        setNeedsOnboarding(true);
+      }
+
+      if (merged.length > 0) {
+        if (merged[0].messages.length === 0) {
+          setSessions(merged);
+          setActiveId(merged[0].id);
+        } else {
+          const fresh = createNewSession();
+          setSessions([fresh, ...merged]);
+          setActiveId(fresh.id);
+        }
+      } else {
+        const initial = createNewSession();
+        setSessions([initial]);
+        setActiveId(initial.id);
+      }
+      setHydrated(true);
+    };
+
+    boot();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      // localStorage keeps only text: strip base64 attachment payloads first so
+      // the 5MB quota is not exhausted by one image.
+      const slim = sessions.map((sess) => ({
+        ...sess,
+        messages: sess.messages.map((m) => ({
+          ...m,
+          attachments: m.attachments?.map((a) => ({
+            id: a.id,
+            name: a.name,
+            mimeType: a.mimeType,
+            data: "",
+            previewUrl: undefined,
+          })),
+        })),
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
     } catch {
       // ignore quota errors
     }
   }, [sessions, hydrated]);
 
   const activeSession = sessions.find((s) => s.id === activeId) || sessions[0];
+
+  // Durable copy: push the active session to Supabase (debounced).
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!hydrated || !signedIn || !activeSession) return;
+    if (activeSession.messages.length === 0) return;
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    const payload = {
+      id: activeSession.id,
+      title: activeSession.title,
+      model: activeSession.model,
+      messages: activeSession.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        createdAt: m.createdAt,
+      })),
+      updatedAt: activeSession.updatedAt,
+    };
+    syncTimerRef.current = setTimeout(() => {
+      fetch("/api/sessions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    }, 1200);
+  }, [activeSession, hydrated, signedIn]);
+
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -142,6 +267,9 @@ export function ChatApp() {
 
   const handleDeleteSession = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (signedIn) {
+      fetch(`/api/sessions?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+    }
     setSessions((prev) => {
       const filtered = prev.filter((s) => s.id !== id);
       if (filtered.length === 0) {
@@ -156,11 +284,21 @@ export function ChatApp() {
     });
   };
 
+  const [attachError, setAttachError] = useState("");
+
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const newAttachments: Attachment[] = [];
+    setAttachError("");
+    // Images are sent inline as base64 inside the JSON body (hard limit 2MB
+    // per request), so keep single files well under that.
+    const MAX_FILE_BYTES = 1.2 * 1024 * 1024;
 
     for (const file of Array.from(files)) {
+      if (file.size > MAX_FILE_BYTES) {
+        setAttachError(`"${file.name}" is too large (max 1.2MB).`);
+        continue;
+      }
       const isImage = file.type.startsWith("image/");
       if (isImage) {
         const base64 = await fileToBase64(file);
@@ -225,20 +363,26 @@ export function ChatApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model,
-          messages: historyMessages.map((m) => ({
+          messages: historyMessages.map((m, idx) => ({
             role: m.role,
             content: m.content,
-            attachments: m.attachments?.map((a) => ({
-              name: a.name,
-              mimeType: a.mimeType,
-              data: a.data,
-            })),
+            // Only the latest user turn carries files: resending old base64 on
+            // every request is what pushed the payload past 2MB.
+            attachments:
+              idx === historyMessages.length - 1
+                ? m.attachments?.map((a) => ({
+                    name: a.name,
+                    mimeType: a.mimeType,
+                    data: a.data,
+                  }))
+                : undefined,
           })),
         }),
         signal: controller.signal,
       });
 
       if (!res.ok) {
+        if (res.status === 401) setSignedIn(false);
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || `Request failed (${res.status})`);
       }
@@ -297,19 +441,21 @@ export function ChatApp() {
 
   const handleSend = async () => {
     if (!activeSession || isStreaming) return;
+    if (signedIn === false) {
+      setAttachError("Please sign in to chat.");
+      return;
+    }
     const trimmed = input.trim();
-    if (/(ចាំថា|remember that|my name is|ខ្ញុំឈ្មោះ)/i.test(trimmed)) {
-      try {
-        const prev = JSON.parse(localStorage.getItem("dopie_memory") || "[]");
-        const next = [...(Array.isArray(prev) ? prev : []), trimmed].slice(-20);
-        localStorage.setItem("dopie_memory", JSON.stringify(next));
-        const p = JSON.parse(localStorage.getItem("dopie_profile") || "{}");
-        fetch("/api/memory", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profileName: p?.name || "Guest", fact: trimmed }),
-        }).catch(() => {});
-      } catch {}
+    if (/(ចាំថា|remember that|my name is|ខ្ញុំឈ្មោះ)/i.test(trimmed) && signedIn) {
+      fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fact: trimmed }),
+      })
+        .then((res) => {
+          if (res.ok) setMemoryFacts((prev) => [trimmed, ...prev].slice(0, 20));
+        })
+        .catch(() => {});
     }
     if (!trimmed && attachments.length === 0) return;
 
@@ -408,6 +554,22 @@ export function ChatApp() {
         {/* Generous Whitespace (Recents removed; history preserved in storage) */}
         <div className="flex-1" />
 
+        {/* Saved memory (only exists when signed in) */}
+        {memoryFacts.length > 0 && (
+          <div className="max-h-40 overflow-y-auto border-t border-neutral-100 px-4 py-3">
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+              Memory
+            </p>
+            <ul className="space-y-1 text-xs text-neutral-600">
+              {memoryFacts.slice(0, 6).map((fact, i) => (
+                <li key={i} className="truncate">
+                  {fact}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Fixed Bottom Navigation Area */}
         <div className="border-t border-neutral-100 px-4 py-4">
           <div className="flex items-center gap-2">
@@ -476,6 +638,18 @@ export function ChatApp() {
             </button>
           )}
         </div>
+
+        {signedIn === false && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <span>Sign in to chat — replies need an account or an API key.</span>
+            <Link
+              href="/apikey"
+              className="shrink-0 rounded-full bg-black px-3 py-1 text-[11px] font-semibold text-white"
+            >
+              Sign in
+            </Link>
+          </div>
+        )}
 
         {/* Messages or Greeting */}
         {!activeSession || activeSession.messages.length === 0 ? (
@@ -600,6 +774,12 @@ export function ChatApp() {
               );
             })}
             <div ref={messagesEndRef} />
+          </div>
+        )}
+
+        {attachError && (
+          <div className="mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {attachError}
           </div>
         )}
 

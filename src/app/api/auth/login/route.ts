@@ -1,12 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { verifyPassword, signSession, SESSION_COOKIE_NAME } from "@/lib/security";
+import { createLimiter, clientIp } from "@/lib/rateLimit";
+
+// 8 attempts per IP per 10 minutes, and 5 failures per account per 10 minutes.
+const ipLimiter = createLimiter(8, 10 * 60_000);
+const accountLimiter = createLimiter(5, 10 * 60_000);
 
 export async function POST(req: NextRequest) {
+  const ip = clientIp(req);
+  const ipCheck = ipLimiter(ip);
+  if (!ipCheck.ok) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Try again later." },
+      { status: 429, headers: { "Retry-After": String(ipCheck.retryAfterSeconds) } }
+    );
+  }
+
   try {
     const { email, password } = await req.json();
     if (!email || !password) {
       return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
+    }
+
+    const accountKey = String(email).toLowerCase().trim();
+    const accountCheck = accountLimiter(accountKey);
+    if (!accountCheck.ok) {
+      return NextResponse.json(
+        { error: "Too many login attempts for this account. Try again later." },
+        { status: 429, headers: { "Retry-After": String(accountCheck.retryAfterSeconds) } }
+      );
     }
 
     const supabase = getSupabase();

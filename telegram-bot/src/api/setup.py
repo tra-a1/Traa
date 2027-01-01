@@ -13,7 +13,9 @@ presses the button (so a shared link never activates someone else's bot).
 from __future__ import annotations
 
 import hashlib
+import hmac
 import html
+import os
 import json
 import urllib.error
 import urllib.parse
@@ -61,6 +63,47 @@ def post_json(url, payload, timeout=15):
         return {'ok': False, 'description': str(e)}
 
 
+B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+
+def _tenant_key():
+    secret = (os.environ.get('WEBHOOK_SECRET') or 'tra-tenant-key').encode()
+    return hashlib.sha256(secret).digest()
+
+
+def _b64e(raw):
+    out = []
+    for i in range(0, len(raw), 3):
+        block = raw[i:i + 3]
+        n = int.from_bytes(block.ljust(3, b'\x00'), 'big')
+        bits = bin(n)[2:].zfill(24)
+        chunk = bits[:24 if len(block) == 3 else 16 if len(block) == 2 else 8]
+        for j in range(0, len(chunk), 6):
+            out.append(B64_ALPHABET[int(chunk[j:j + 6], 2)])
+    return ''.join(out)
+
+
+def _keystream(nonce, length):
+    key = _tenant_key()
+    out = b''
+    counter = 0
+    while len(out) < length:
+        out += hmac.new(key, nonce + counter.to_bytes(4, 'big'), hashlib.sha256).digest()
+        counter += 1
+    return out[:length]
+
+
+def tenant_id(token):
+    """Same opaque handle as webhook.py: the raw token never goes in the URL."""
+    data = token.encode()
+    nonce = hashlib.sha256(
+        (os.environ.get('WEBHOOK_SECRET') or 'tra-tenant-key').encode() + data
+    ).digest()[:8]
+    cipher = bytes(a ^ b for a, b in zip(data, _keystream(nonce, len(data))))
+    mac = hmac.new(_tenant_key(), nonce + cipher, hashlib.sha256).digest()[:12]
+    return _b64e(nonce + mac + cipher)
+
+
 def activate(token):
     me = post_json(TG + token + '/getMe', {})
     if not me.get('ok'):
@@ -72,7 +115,7 @@ def activate(token):
     if username.lower() in ('traaichatbot',):
         return {'ok': False, 'error': 'This bot is reserved and cannot be used.'}
     secret = hashlib.sha256(token.encode()).hexdigest()[:48]
-    query = urllib.parse.urlencode({'t': token})
+    query = urllib.parse.urlencode({'id': tenant_id(token)})
     url = WEBHOOK + '?' + query
     res = post_json(
         TG + token + '/setWebhook',

@@ -1,19 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signSession, SESSION_COOKIE_NAME } from "@/lib/security";
+import { createLimiter, clientIp } from "@/lib/rateLimit";
 
-const adminRateMap = new Map<string, { count: number; resetAt: number }>();
+const adminLimiter = createLimiter(5, 60_000);
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const now = Date.now();
-  const entry = adminRateMap.get(ip);
-  if (entry && now < entry.resetAt) {
-    if (entry.count >= 5) {
-      return NextResponse.json({ error: "Too many login attempts. Try again in a minute." }, { status: 429 });
-    }
-    entry.count++;
-  } else {
-    adminRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+  const limited = adminLimiter(clientIp(req));
+  if (!limited.ok) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Try again in a minute." },
+      { status: 429, headers: { "Retry-After": String(limited.retryAfterSeconds) } }
+    );
   }
 
   const expected = process.env.ADMIN_PASSWORD;

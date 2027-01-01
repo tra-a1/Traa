@@ -7,6 +7,7 @@ interface CachedKey {
   user_id: string;
   status: string;
   rate_limit_per_min: number;
+  is_active: boolean;
   expiresAt: number;
 }
 
@@ -32,20 +33,28 @@ export async function authenticateAndLog(req: NextRequest, endpoint: string) {
 
   if (!apiKey || apiKey.expiresAt <= now) {
     const keyStart = Date.now();
+    // tra_api_keys is owned by tra_api_users; the account's is_active flag must
+    // also gate the key (disabled account => key stops working immediately).
     const { data } = await supabase
       .from("tra_api_keys")
-      .select("id, user_id, status, rate_limit_per_min")
+      .select(
+        "id, user_id, status, rate_limit_per_min, owner:tra_api_users!tra_api_keys_user_id_fkey(is_active)"
+      )
       .eq("key_hash", keyHash)
       .single();
     keyLookupMs = Date.now() - keyStart;
 
-    if (!data || data.status !== "active") {
+    const owner = (data as { owner?: { is_active?: boolean } | { is_active?: boolean }[] } | null)?.owner;
+    const ownerRow = Array.isArray(owner) ? owner[0] : owner;
+    const ownerActive = ownerRow?.is_active !== false;
+
+    if (!data || data.status !== "active" || !ownerActive) {
       keyCache.delete(keyHash);
       console.log(`[apiAuth] ${endpoint} keyLookupMs=${keyLookupMs} status=403`);
       return { error: NextResponse.json({ error: "Invalid or revoked API key" }, { status: 403 }) };
     }
 
-    apiKey = { ...data, expiresAt: now + KEY_CACHE_TTL_MS };
+    apiKey = { ...data, is_active: ownerActive, expiresAt: now + KEY_CACHE_TTL_MS };
     keyCache.set(keyHash, apiKey);
   }
 
@@ -99,8 +108,8 @@ export async function authenticateAndLog(req: NextRequest, endpoint: string) {
       const logStart = Date.now();
       after(async () => {
         await supabase.from("tra_api_logs").insert({
-          key_id: apiKey.id,
-          user_id: apiKey.user_id,
+          key_id: apiKey!.id,
+          user_id: apiKey!.user_id,
           method: req.method,
           endpoint,
           status_code: statusCode,
