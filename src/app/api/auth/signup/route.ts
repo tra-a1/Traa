@@ -39,27 +39,23 @@ async function claimAdminBootstrap(
     return { grant: false, reason: "Admin bootstrap requires the configured ADMIN_PASSWORD." };
   }
 
-  const { data: claim, error: claimError } = await supabase
+  // Conditional update is the whole security check: it only matches while the
+  // claim row is still unclaimed, so two concurrent signups cannot both win.
+  const stamp = new Date().toISOString();
+  const { data: claimed, error: updateError } = await supabase
     .from("admin_bootstrap_claim")
-    .select("claimed_by, claimed_at")
+    .update({ claimed_by: userId, claimed_at: stamp })
     .eq("singleton", true)
-    .maybeSingle();
-
-  if (claimError || !claim) {
-    return { grant: false, reason: "Admin bootstrap table is not initialised." };
-  }
-  if (claim.claimed_by) {
-    return { grant: false, reason: "Admin account already claimed." };
-  }
-
-  const { error: updateError } = await supabase
-    .from("admin_bootstrap_claim")
-    .update({ claimed_by: userId, claimed_at: new Date().toISOString() })
-    .eq("singleton", true)
-    .is("claimed_by", null);
+    .is("claimed_by", null)
+    .select("claimed_by");
 
   if (updateError) {
     return { grant: false, reason: "Could not claim admin bootstrap." };
+  }
+  // Zero rows matched: either the claim row is missing (bootstrap not
+  // initialised) or somebody already claimed it. Never grant in that case.
+  if (!claimed || claimed.length !== 1) {
+    return { grant: false, reason: "Admin account already claimed." };
   }
   return { grant: true };
 }

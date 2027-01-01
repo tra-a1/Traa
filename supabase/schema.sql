@@ -98,10 +98,12 @@ CREATE TABLE IF NOT EXISTS khmer_words (
 -- ---------------------------------------------------------------- admin bootstrap
 -- One-shot admin claim: the first successful signup with ADMIN_EMAIL +
 -- ADMIN_PASSWORD fills in claimed_by, and no one can claim it again.
+-- One-shot admin bootstrap. claimed_by points at tra_api_users (this app has no
+-- Supabase Auth users, so it must NOT reference auth.users).
 CREATE TABLE IF NOT EXISTS admin_bootstrap_claim (
   singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
   token_hash TEXT,
-  claimed_by UUID,
+  claimed_by UUID REFERENCES tra_api_users(id) ON DELETE SET NULL,
   claimed_at TIMESTAMPTZ
 );
 INSERT INTO admin_bootstrap_claim (singleton) VALUES (true)
